@@ -34,6 +34,8 @@ type App struct {
 	width, height int
 	screen        int
 	noColor       bool
+	// pal is the palette rendered from the config theme and sources.
+	pal palette
 
 	editing bool
 	input   string
@@ -54,15 +56,31 @@ type App struct {
 type toastExpiredMsg struct{ id int }
 
 func NewApp(cfg *config.Config, noColor bool) App {
-	return App{config: cfg, ctx: context.Background(), width: 80, height: 24, noColor: noColor, results: resultsModel{title: "No search yet"}}
+	return App{config: cfg, ctx: context.Background(), width: 80, height: 24, noColor: noColor, pal: themePalette(cfg, nil), results: resultsModel{title: "No search yet"}}
 }
 
 func (m App) WithServices(ctx context.Context, svc Services) App {
 	m.ctx, m.svc = ctx, svc
+	// A source's own colour wins over the theme's, so the palette is
+	// rebuilt once the sources are known.
+	m.pal = themePalette(m.config, svc.Sources)
 	return m
 }
 
-func (m App) style() style { return style{noColor: m.noColor, sources: m.svc.Sources} }
+// themePalette renders a config's theme together with its sources.
+// config.Validate rejects an invalid colour, so the fallback to the default
+// palette is unreachable in practice; it never panics on one.
+func themePalette(cfg *config.Config, sources []SourceInfo) palette {
+	if cfg != nil {
+		if p, err := newPalette(cfg.Theme, sources); err == nil {
+			return p
+		}
+	}
+	p, _ := newPalette(config.Default().Theme, sources)
+	return p
+}
+
+func (m App) style() style { return style{noColor: m.noColor, p: m.pal} }
 
 // Init starts the first poll through Update, which records it as running.
 func (m App) Init() tea.Cmd {
@@ -495,13 +513,13 @@ func (m *App) resultsBody(height int) []string {
 	listFocus, detailFocus := !m.editing && !r.detail, !m.editing && r.detail
 	if !m.wideLayout() {
 		if r.detail {
-			return append(out, st.panel(m.detailTitle(), details(m.width), m.width, height, detailFocus, detailHue)...)
+			return append(out, st.panel(m.detailTitle(), details(m.width), m.width, height, detailFocus, st.p.details)...)
 		}
-		return append(out, st.panel(r.heading(), m.listLines(m.width-2, height-2), m.width, height, listFocus, listHue)...)
+		return append(out, st.panel(r.heading(), m.listLines(m.width-2, height-2), m.width, height, listFocus, st.p.list)...)
 	}
 	listWidth := m.listWidth()
-	left := st.panel(r.heading(), m.listLines(listWidth-2, height-2), listWidth, height, listFocus, listHue)
-	right := st.panel(m.detailTitle(), details(m.width-listWidth-1), m.width-listWidth-1, height, detailFocus, detailHue)
+	left := st.panel(r.heading(), m.listLines(listWidth-2, height-2), listWidth, height, listFocus, st.p.list)
+	right := st.panel(m.detailTitle(), details(m.width-listWidth-1), m.width-listWidth-1, height, detailFocus, st.p.details)
 	for i := range left {
 		out = append(out, left[i]+" "+right[i])
 	}

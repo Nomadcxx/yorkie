@@ -6,49 +6,87 @@ import (
 	"strings"
 
 	terminal "github.com/charmbracelet/x/ansi"
+
+	"github.com/Nomadcxx/yorkie/internal/config"
 )
 
-// Yorkie's colours are fixed values from the xterm 256-colour cube rather than
-// the terminal's 16-colour palette, which themes often repaint as
-// near-identical pastels. Bubble Tea re-encodes them for the terminal, exactly
-// on 256-colour ones.
-const (
-	tealSGR      = "38;2;95;215;215"    // 80: accent, list panel
-	tealMutedSGR = "38;2;95;135;135"    // 66
-	violetSGR    = "38;2;175;135;255"   // 141: details panel
-	violetMuted  = "38;2;135;95;175"    // 97
-	greySGR      = "38;2;138;138;138"   // 245
-	headerSGR    = "38;2;95;175;175"    // 73: column headers
-	labelSGR     = "38;2;175;135;215"   // 140: detail labels
-	bookSGR      = "1;38;2;215;175;255" // 183: the book title in details
-	goodSGR      = "38;2;135;215;135"   // 114
-	warnSGR      = "38;2;215;175;95"    // 179
-	badSGR       = "38;2;255;95;95"     // 203
-	selectedSGR  = "38;2;0;0;0;48;2;95;215;215"
-)
+// greySGR is the mid-grey of secondary text (xterm 245). It is not themed.
+const greySGR = "38;2;138;138;138"
 
 // hue is a panel's border colour when focused and when not.
 type hue struct{ on, off string }
 
-var (
-	listHue   = hue{tealSGR, tealMutedSGR}
-	detailHue = hue{violetSGR, violetMuted}
-	// sourceColours tell the sources apart in the list and details.
-	sourceColours = map[string]string{
-		"audiobookbay": "38;2;255;175;95",  // 215: orange
-		"abooklink":    "38;2;135;175;255", // 111: blue
-		"althub":       "38;2;215;215;95",  // 185: yellow
-		"nzbgeek":      "38;2;255;135;175", // 211: pink
-		"dognzb":       "38;2;175;215;95",  // 149: green
-	}
-)
+// palette is Yorkie's colours as SGR bodies, rendered from a config.Theme.
+// They are truecolour values rather than the terminal's 16-colour palette,
+// which themes often repaint as near-identical pastels. Bubble Tea
+// re-encodes them for the terminal, exactly on 256-colour ones.
+type palette struct {
+	// list and details are the two panels' border hues.
+	list, details hue
+	// title carries its bold prefix; selected is black text on the accent
+	// background; grey is fixed.
+	accent, header, label, title, good, warn, bad, grey, selected string
+	// sources colour source labels by name, configured ones included.
+	sources map[string]string
+}
 
-// style applies Yorkie's colours, or nothing under NO_COLOR.
+// newPalette renders a theme into SGR bodies. sources are the configured
+// sources, whose colours win over the theme's; a source colour that does not
+// parse is ignored. A theme colour that does not parse is an error:
+// config.Validate rules those out, so callers fall back to the default theme.
+func newPalette(t config.Theme, sources []SourceInfo) (palette, error) {
+	colour := func(c config.Colour) (string, error) {
+		rgb, err := c.RGB()
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("38;2;%d;%d;%d", rgb[0], rgb[1], rgb[2]), nil
+	}
+	p := palette{grey: greySGR}
+	for _, f := range []struct {
+		c   config.Colour
+		dst *string
+	}{
+		{t.List[0], &p.list.on}, {t.List[1], &p.list.off},
+		{t.Details[0], &p.details.on}, {t.Details[1], &p.details.off},
+		{t.Header, &p.header}, {t.Label, &p.label}, {t.Title, &p.title},
+		{t.Good, &p.good}, {t.Warn, &p.warn}, {t.Bad, &p.bad},
+	} {
+		var err error
+		if *f.dst, err = colour(f.c); err != nil {
+			return palette{}, err
+		}
+	}
+	accent, err := t.Accent.RGB()
+	if err != nil {
+		return palette{}, err
+	}
+	p.accent = fmt.Sprintf("38;2;%d;%d;%d", accent[0], accent[1], accent[2])
+	p.selected = fmt.Sprintf("38;2;0;0;0;48;2;%d;%d;%d", accent[0], accent[1], accent[2])
+	p.title = "1;" + p.title
+	p.sources = make(map[string]string, len(t.Sources)+len(sources))
+	for name, c := range t.Sources {
+		code, err := colour(c)
+		if err != nil {
+			return palette{}, err
+		}
+		p.sources[name] = code
+	}
+	for _, src := range sources {
+		if src.Colour == "" {
+			continue
+		}
+		if code, err := colour(src.Colour); err == nil {
+			p.sources[src.Name] = code
+		}
+	}
+	return p, nil
+}
+
+// style applies a palette, or nothing under NO_COLOR.
 type style struct {
 	noColor bool
-	// sources are the configured sources, whose colours win over the
-	// built-in ones.
-	sources []SourceInfo
+	p       palette
 }
 
 func (s style) sgr(code, text string) string {
@@ -58,26 +96,16 @@ func (s style) sgr(code, text string) string {
 	return "\x1b[" + code + "m" + text + "\x1b[0m"
 }
 
-func (s style) accent(t string) string   { return s.sgr("1;"+tealSGR, t) }
-func (s style) dim(t string) string      { return s.sgr(greySGR, t) }
-func (s style) good(t string) string     { return s.sgr(goodSGR, t) }
-func (s style) warn(t string) string     { return s.sgr(warnSGR, t) }
-func (s style) bad(t string) string      { return s.sgr(badSGR, t) }
-func (s style) selected(t string) string { return s.sgr(selectedSGR, t) }
+func (s style) accent(t string) string   { return s.sgr("1;"+s.p.accent, t) }
+func (s style) dim(t string) string      { return s.sgr(s.p.grey, t) }
+func (s style) good(t string) string     { return s.sgr(s.p.good, t) }
+func (s style) warn(t string) string     { return s.sgr(s.p.warn, t) }
+func (s style) bad(t string) string      { return s.sgr(s.p.bad, t) }
+func (s style) selected(t string) string { return s.sgr(s.p.selected, t) }
 
-// source colours text by the source it names: a configured source in its
-// configured colour, a built-in one in its fixed hue.
+// source colours text by the source it names, in the palette's colour for it.
 func (s style) source(name, t string) string {
-	for _, src := range s.sources {
-		if src.Name != name {
-			continue
-		}
-		if rgb, err := src.Colour.RGB(); err == nil {
-			return s.sgr(fmt.Sprintf("38;2;%d;%d;%d", rgb[0], rgb[1], rgb[2]), t)
-		}
-		break
-	}
-	if code, ok := sourceColours[name]; ok {
+	if code, ok := s.p.sources[name]; ok {
 		return s.sgr(code, t)
 	}
 	return t
@@ -207,14 +235,16 @@ func etaText(seconds int64) string {
 	}
 }
 
-func progressBar(fraction float64, width int, noColor bool) string {
+// progressBar draws a width-cell bar filled to fraction in the accent colour,
+// plain when the terminal has no colour or the row is selected.
+func (s style) progressBar(fraction float64, width int, plain bool) string {
 	if math.IsNaN(fraction) {
 		fraction = 0
 	}
 	filled := int(math.Round(min(max(fraction, 0), 1) * float64(width)))
 	bar := strings.Repeat("■", filled)
-	if !noColor && bar != "" {
-		bar = "\x1b[" + tealSGR + "m" + bar + "\x1b[0m"
+	if !s.noColor && !plain && bar != "" {
+		bar = "\x1b[" + s.p.accent + "m" + bar + "\x1b[0m"
 	}
 	return "[" + bar + strings.Repeat("·", width-filled) + "]"
 }

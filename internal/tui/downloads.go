@@ -335,7 +335,7 @@ func (m App) queueRow(item queue.Item, width int, selected bool) string {
 	bar := ""
 	if item.Progress != nil {
 		pct = fmt.Sprintf("%3.0f%%", min(max(*item.Progress, 0), 1)*100)
-		bar = progressBar(*item.Progress, 10, m.noColor || selected)
+		bar = st.progressBar(*item.Progress, 10, selected)
 	}
 	size := ""
 	if item.BytesTotal != nil {

@@ -192,7 +192,7 @@ func (m App) searchBox(width int, focused bool) []string {
 	if m.input == "" {
 		query += st.dim("Search your sources")
 	}
-	return st.box("", []string{" " + query}, width, focused, listHue)
+	return st.box("", []string{" " + query}, width, focused, st.p.list)
 }
 
 // homeLines centres the landing page: header, search box, the category grid,

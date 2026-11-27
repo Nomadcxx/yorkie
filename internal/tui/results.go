@@ -400,8 +400,8 @@ func (m *App) listLines(width, height int) []string {
 	titleWidth := func(rest string) int { return content - 11 - cells(rest) }
 	rest := columns.rest("Format", "Size", "Date")
 	lines := []string{
-		" " + st.sgr(headerSGR, "    "+fit("Title", titleWidth(rest))+" "+fit("Source", 6)+rest),
-		" " + st.sgr(tealMutedSGR, strings.Repeat("─", content)),
+		" " + st.sgr(st.p.header, "    "+fit("Title", titleWidth(rest))+" "+fit("Source", 6)+rest),
+		" " + st.sgr(st.p.list.off, strings.Repeat("─", content)),
 	}
 	if r.err != "" {
 		lines = append(lines, " "+st.bad(r.err))
@@ -432,7 +432,7 @@ func (m *App) listLines(width, height int) []string {
 		title, source := fit(e.Title, titleWidth(rest)), fit(m.sourceLabel(e.Source), 6)
 		row := " " + prefix + marker(e, st) + " " + title + " " + st.source(e.Source, source) + st.dim(rest)
 		if i == r.cursor && !m.noColor {
-			row = st.selected(" " + prefix + marker(e, style{noColor: true}) + " " + title + " " + source + rest + " ")
+			row = st.selected(" " + prefix + marker(e, style{noColor: true, p: st.p}) + " " + title + " " + source + rest + " ")
 		}
 		lines = append(lines, row)
 	}

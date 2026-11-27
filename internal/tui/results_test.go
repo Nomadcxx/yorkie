@@ -230,9 +230,10 @@ func TestSelectedRowHighlightSpansPanel(t *testing.T) {
 	a.noColor = false
 	h.model = a
 	h.browse(catalog.History)
+	sel := "\x1b[" + h.app().pal.selected + "m"
 	for _, line := range strings.Split(h.view(), "\n") {
-		if start := strings.Index(line, "\x1b["+selectedSGR+"m"); start >= 0 && strings.Contains(line, "First") {
-			if !strings.HasPrefix(line[start:], "\x1b["+selectedSGR+"m › ") {
+		if start := strings.Index(line, sel); start >= 0 && strings.Contains(line, "First") {
+			if !strings.HasPrefix(line[start:], sel+" › ") {
 				t.Fatalf("selected row highlight does not start at the padding: %q", line)
 			}
 			end := start + strings.Index(line[start:], "\x1b[0m")
@@ -280,15 +281,16 @@ func TestPanelHuesFollowFocus(t *testing.T) {
 		return top[:cut], top[cut:]
 	}
 	starts := func(s, sgr string) bool { return strings.HasPrefix(strings.TrimLeft(s, " "), "\x1b["+sgr+"m") }
+	pal := h.app().pal
 	left, right := tops()
-	if !starts(left, listHue.on) || !starts(right, detailHue.off) {
+	if !starts(left, pal.list.on) || !starts(right, pal.details.off) {
 		t.Fatalf("list focused: %q | %q", left, right)
 	}
 	h.press("tab")
-	if left, right = tops(); !starts(left, listHue.off) || !starts(right, detailHue.on) {
+	if left, right = tops(); !starts(left, pal.list.off) || !starts(right, pal.details.on) {
 		t.Fatalf("details focused: %q | %q", left, right)
 	}
-	if listHue.on == detailHue.on || listHue.off == detailHue.off {
+	if pal.list.on == pal.details.on || pal.list.off == pal.details.off {
 		t.Fatal("the panels share a hue")
 	}
 }
@@ -300,7 +302,8 @@ func TestSourceLabelsAreColoured(t *testing.T) {
 	h := colourHarness(t, bay, forum)
 	h.browse(catalog.History, "down", "down")
 	view := h.view()
-	for label, sgr := range map[string]string{"ABB": sourceColours["audiobookbay"], "abook": sourceColours["abooklink"]} {
+	pal := h.app().pal
+	for label, sgr := range map[string]string{"ABB": pal.sources["audiobookbay"], "abook": pal.sources["abooklink"]} {
 		if !strings.Contains(view, "\x1b["+sgr+"m"+label) {
 			t.Errorf("%s label is not coloured %q", label, sgr)
 		}
@@ -315,8 +318,9 @@ func TestIndexerSources(t *testing.T) {
 	h := colourHarness(t, alt, geek, dog)
 	h.press("a", "enter")
 	view := h.view()
+	pal := h.app().pal
 	for label, source := range map[string]string{"altHUB": "althub", "geek": "nzbgeek", "dog": "dognzb"} {
-		if sgr := sourceColours[source]; sgr == "" || !strings.Contains(view, "\x1b["+sgr+"m"+label) {
+		if sgr := pal.sources[source]; sgr == "" || !strings.Contains(view, "\x1b["+sgr+"m"+label) {
 			t.Errorf("%s rows lack the %s label in its colour", source, label)
 		}
 	}
