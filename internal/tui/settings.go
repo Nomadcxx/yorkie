@@ -568,15 +568,16 @@ func (s settingsModel) save(svc Services) (settingsModel, tea.Cmd) {
 	return s, s.doSave(svc)
 }
 
-// doSave hands svc.Save a copy it may fill in place; the result becomes the
-// saved config.
+// doSave hands svc.Save the normalised shape Save itself writes, and the
+// message carries that same config, so rebuilt services never see defaults
+// the file already filled in.
 func (s settingsModel) doSave(svc Services) tea.Cmd {
 	if svc.Save == nil {
 		return nil
 	}
-	cp := copySettings(s.draft)
+	saved := config.Normalised(s.draft)
 	return func() tea.Msg {
-		return settingsSavedMsg{cfg: cp, err: svc.Save(cp)}
+		return settingsSavedMsg{cfg: saved, err: svc.Save(saved)}
 	}
 }
 

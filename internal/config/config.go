@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -385,6 +386,24 @@ func (c *Config) normalise() {
 			ix.Categories = slices.Clone(defaultCategories)
 		}
 	}
+}
+
+// Normalised returns a deep copy of c with the same defaults Save fills in,
+// so callers can hand services the very shape that reaches the file.
+func Normalised(c *Config) *Config {
+	if c == nil {
+		return nil
+	}
+	out := *c
+	out.Indexers = make([]Indexer, len(c.Indexers))
+	for i, ix := range c.Indexers {
+		ix.Categories = slices.Clone(ix.Categories)
+		out.Indexers[i] = ix
+	}
+	out.Theme.Sources = maps.Clone(c.Theme.Sources)
+	out.EnvOverrides = maps.Clone(c.EnvOverrides)
+	out.normalise()
+	return &out
 }
 
 func (c *Config) Redacted() string {

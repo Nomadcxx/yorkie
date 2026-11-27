@@ -333,6 +333,32 @@ func TestSaveRebuildsServices(t *testing.T) {
 	}
 }
 
+// Rebuild sees the very shape Save writes: a draft with a cleared qBittorrent
+// category must arrive normalised, not empty.
+func TestSaveRebuildGetsNormalisedConfig(t *testing.T) {
+	cfg := config.Default()
+	cfg.Exists = true
+	cfg.QBittorrentCategory = ""
+	var rebuilt *config.Config
+	svc := Services{}
+	svc.Save = func(*config.Config) error { return nil }
+	svc.Rebuild = func(_ context.Context, c *config.Config) (Services, error) {
+		rebuilt = c
+		return Services{}, nil
+	}
+	a := NewApp(cfg, true).WithServices(context.Background(), svc)
+	a = pressApp(t, a, "f5", "ctrl+s")
+	if rebuilt == nil {
+		t.Fatal("the save never reached Rebuild")
+	}
+	if rebuilt.QBittorrentCategory != "AUDIOBOOK" {
+		t.Fatalf("Rebuild got category %q, want the normalised %q", rebuilt.QBittorrentCategory, "AUDIOBOOK")
+	}
+	if a.config.QBittorrentCategory != "AUDIOBOOK" {
+		t.Fatal("the app adopted an un-normalised config")
+	}
+}
+
 // A failed Rebuild leaves services, config and palette as they were.
 func TestRebuildFailureKeepsOldServices(t *testing.T) {
 	cfg := config.Default()
