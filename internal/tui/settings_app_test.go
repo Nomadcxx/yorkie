@@ -266,6 +266,42 @@ func TestQuitOnDirtySettings(t *testing.T) {
 	}
 }
 
+// q asks before discarding a dirty Settings draft no matter which screen the
+// user walked to; n keeps the app and the draft, y quits.
+func TestQuitFromOtherScreensAsksAboutDirtySettings(t *testing.T) {
+	cfg := config.Default()
+	cfg.Exists = true
+	a := NewApp(cfg, true).WithServices(context.Background(), Services{})
+	a = pressApp(t, a, "f5", "enter", "z", "enter", "f1", "down")
+	if !a.settings.dirty() {
+		t.Fatal("the Settings draft is not dirty after editing a field")
+	}
+	next, cmd := a.Update(settingsKey("q"))
+	if cmd != nil {
+		t.Fatal("q on Home quit and discarded the dirty Settings draft")
+	}
+	a = next.(App)
+	if !strings.Contains(a.View().Content, "Discard unsaved settings? y/n") {
+		t.Fatalf("no discard prompt:\n%s", a.View().Content)
+	}
+	if a.screen != screenHome {
+		t.Fatal("the discard prompt left the Home screen")
+	}
+	a = pressApp(t, a, "n")
+	if strings.Contains(a.View().Content, "Discard unsaved settings") {
+		t.Fatalf("n left the prompt up:\n%s", a.View().Content)
+	}
+	if !a.settings.dirty() {
+		t.Fatal("n discarded the Settings draft")
+	}
+	a = pressApp(t, a, "q")
+	if _, cmd = a.Update(settingsKey("y")); cmd == nil {
+		t.Fatal("y after the prompt did not quit")
+	} else if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("y after the prompt did not quit")
+	}
+}
+
 // A save hands the config to Rebuild, adopts the result and says so.
 func TestSaveRebuildsServices(t *testing.T) {
 	cfg := config.Default()

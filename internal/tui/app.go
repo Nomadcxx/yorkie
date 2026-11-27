@@ -57,8 +57,8 @@ type App struct {
 
 	// quitting holds a quit that waits for y while a submission is in flight.
 	quitting bool
-	// discarding holds a quit from Settings that waits for y while the
-	// draft is dirty.
+	// discarding holds a quit from any screen that waits for y while the
+	// Settings draft is dirty.
 	discarding bool
 
 	polling        bool
@@ -333,8 +333,13 @@ func (m App) quit() (App, tea.Cmd) {
 	return m, tea.Quit
 }
 
-// askQuit quits, or asks first while a submission is in flight.
+// askQuit quits, or asks first while the Settings draft is dirty or a
+// submission is in flight. Ctrl+C is the only way out that never asks.
 func (m App) askQuit() (App, tea.Cmd) {
+	if m.settings.dirty() {
+		m.discarding = true
+		return m, nil
+	}
 	if len(m.results.submitting) > 0 {
 		m.quitting = true
 		return m, nil
@@ -453,10 +458,6 @@ func (m App) updateSettings(msg tea.KeyPressMsg) (App, tea.Cmd) {
 	if s.editing == nil && s.confirming == confirmNone && s.capture == nil && s.imp == nil {
 		switch {
 		case m.keys.action(msg.String()) == "quit":
-			if s.dirty() {
-				m.discarding = true
-				return m, nil
-			}
 			return m.askQuit()
 		case msg.String() == "esc" && !s.consumesEsc():
 			m.screen = screenHome
