@@ -82,7 +82,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 1 && args[0] == "setup" {
 		// Setup edits the configuration alone. A fresh machine has no
 		// database and no sources yet, so nothing else is built.
-		svc := tui.Services{Probe: probe, Save: saveSettings(*envPath != "")}
+		svc := tui.Services{Probe: probe, Save: saveSettings(*envPath != ""), Import: importServices}
 		done, err := tea.NewProgram(tui.NewSetup(cfg, noColor, svc), tea.WithContext(ctx)).Run()
 		if err != nil && ctx.Err() == nil {
 			fmt.Fprintln(stderr, err)
@@ -121,6 +121,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		Sources: sourceInfos(cfg),
 		Probe:   probe,
 		Save:    saveSettings(*envPath != ""),
+		Import:  importServices,
 	}
 	tuiSvc.Rebuild = rebuildOn(svc.DB, tuiSvc)
 	app := tui.NewApp(cfg, noColor).WithServices(ctx, tuiSvc)

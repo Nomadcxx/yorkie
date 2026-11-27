@@ -34,7 +34,7 @@ type setupModel struct {
 
 // NewSetup returns the setup screen for a configuration. Like the F5 tab of
 // a fresh App, a config that is not on disk yet starts with the first-run
-// note. Only svc.Probe and svc.Save are used; Rebuild never is.
+// note. Only svc.Probe, svc.Save and svc.Import are used; Rebuild never is.
 func NewSetup(cfg *config.Config, noColor bool, svc Services) tea.Model {
 	if cfg == nil {
 		cfg = config.Default()
@@ -99,7 +99,7 @@ func (m setupModel) key(msg tea.KeyPressMsg) (setupModel, tea.Cmd) {
 		return m, nil
 	}
 	if m.settings.editing == nil && m.settings.confirming == confirmNone && m.settings.capture == nil &&
-		m.keys.action(key) == "quit" {
+		m.settings.imp == nil && m.keys.action(key) == "quit" {
 		if m.settings.dirty() {
 			m.discarding = true
 			return m, nil

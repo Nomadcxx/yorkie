@@ -83,19 +83,24 @@ func (s settingsModel) view(width, height int, st style) []string {
 		}
 	}
 	pane -= len(preview)
+	// The import dialog replaces the section form under its own title.
+	name := settingsSections[s.section].name
+	if s.imp != nil {
+		name = "Import"
+	}
 	var out []string
 	if width >= settingsWide {
 		lw := settingsListWidth
 		rw := width - lw - 1
 		left := st.panel("Settings", s.listLines(lw-2, st), lw, pane, s.listFocus, st.p.list)
-		right := st.panel(settingsSections[s.section].name, s.formLines(rw-2, pane-2, st), rw, pane, !s.listFocus, st.p.details)
+		right := st.panel(name, s.formPane(rw-2, pane-2, st), rw, pane, !s.listFocus, st.p.details)
 		for i := range left {
 			out = append(out, left[i]+" "+right[i])
 		}
 	} else if s.listFocus {
 		out = st.panel("Settings", s.listLines(width-2, st), width, pane, true, st.p.list)
 	} else {
-		out = st.panel(settingsSections[s.section].name, s.formLines(width-2, pane-2, st), width, pane, true, st.p.details)
+		out = st.panel(name, s.formPane(width-2, pane-2, st), width, pane, true, st.p.details)
 	}
 	out = append(out, preview...)
 	return append(out, notes...)
@@ -106,10 +111,13 @@ func (s settingsModel) view(width, height int, st style) []string {
 func (s settingsModel) noteLines(width int, st style) []string {
 	var text string
 	paint := st.warn
-	switch s.confirming {
-	case confirmSave:
+	switch {
+	case s.imp != nil && len(s.imp.replace) > 0:
+		// A pending replace answer leads, like the other prompts.
+		text = s.replacePrompt()
+	case s.confirming == confirmSave:
 		text = s.confirmText
-	case confirmDelete:
+	case s.confirming == confirmDelete:
 		text = "Remove " + s.confirmText + "? y/n"
 	default:
 		switch {
@@ -284,6 +292,9 @@ func (s settingsModel) rowValue(r settingsRow, valueW int, st style) string {
 	switch f.kind {
 	case fieldSecret:
 		if v == "" {
+			if s.needSecret[r.target+"\x00"+f.label] {
+				return st.warn("enter this")
+			}
 			return st.dim("not set")
 		}
 		return fmt.Sprintf("set · %d chars", len([]rune(v)))

@@ -450,7 +450,7 @@ func (m App) key(msg tea.KeyPressMsg) (App, tea.Cmd) {
 // and esc goes Home; a prompt or an open editor keeps them.
 func (m App) updateSettings(msg tea.KeyPressMsg) (App, tea.Cmd) {
 	s := m.settings
-	if s.editing == nil && s.confirming == confirmNone && s.capture == nil {
+	if s.editing == nil && s.confirming == confirmNone && s.capture == nil && s.imp == nil {
 		switch {
 		case m.keys.action(msg.String()) == "quit":
 			if s.dirty() {
@@ -501,6 +501,9 @@ func (m App) applied(cfg *config.Config) (App, tea.Cmd) {
 	}
 	if out.Save == nil {
 		out.Save = m.svc.Save
+	}
+	if out.Import == nil {
+		out.Import = m.svc.Import
 	}
 	if out.Rebuild == nil {
 		out.Rebuild = m.svc.Rebuild

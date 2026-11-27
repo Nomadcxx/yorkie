@@ -29,10 +29,14 @@ type settingsModel struct {
 	// capture is the armed press-to-capture editor of a key row. It uses
 	// the same slot shape as an edit: no field is being typed into.
 	capture *settingsEdit
+	// imp is the open import dialog: its form fields and offers live here
+	// and nowhere else, so nothing of it reaches the draft.
+	imp *importState
 
-	results map[string]probeResult // by service target
-	pending map[string]int         // target -> in-flight request id
-	nextID  int
+	results    map[string]probeResult // by service target
+	pending    map[string]int         // target -> in-flight request id
+	needSecret map[string]bool        // target\x00label rows left empty by an import
+	nextID     int
 
 	err         string
 	confirming  int // confirmNone, confirmSave or confirmDelete
@@ -109,11 +113,12 @@ func newSettings(cfg *config.Config) settingsModel {
 		cfg = config.Default()
 	}
 	return settingsModel{
-		draft:   copySettings(cfg),
-		saved:   copySettings(cfg),
-		open:    -1,
-		results: map[string]probeResult{},
-		pending: map[string]int{},
+		draft:      copySettings(cfg),
+		saved:      copySettings(cfg),
+		open:       -1,
+		results:    map[string]probeResult{},
+		pending:    map[string]int{},
+		needSecret: map[string]bool{},
 	}
 }
 
@@ -150,6 +155,8 @@ func (s settingsModel) update(msg tea.Msg, svc Services) (settingsModel, tea.Cmd
 		s.capture = nil
 		s.err = ""
 		return s, nil
+	case importDoneMsg:
+		return s.importDone(msg), nil
 	case tea.PasteMsg:
 		return s.paste(msg.Content), nil
 	case tea.KeyPressMsg:
@@ -177,6 +184,9 @@ func (s settingsModel) key(msg tea.KeyPressMsg, svc Services) (settingsModel, te
 	}
 	if s.editing != nil {
 		return s.editKey(msg, key)
+	}
+	if s.imp != nil {
+		return s.impKey(msg, key, svc)
 	}
 	if s.capture != nil {
 		return s.captureKey(msg, key)
@@ -231,6 +241,7 @@ func (s settingsModel) detached() settingsModel {
 		s.editing = nil
 	}
 	s.capture = nil
+	s.closeImport()
 	s.confirming, s.confirmText, s.deleteIdx = confirmNone, "", 0
 	s.err = ""
 	return s
@@ -283,7 +294,7 @@ func (s settingsModel) editKey(msg tea.KeyPressMsg, key string) (settingsModel, 
 // a pasted secret stays hidden behind its length.
 func (s settingsModel) paste(text string) settingsModel {
 	text = strings.NewReplacer("\r", "", "\n", "").Replace(text)
-	if text == "" || s.confirming != confirmNone || s.capture != nil {
+	if text == "" || s.confirming != confirmNone || s.capture != nil || s.imp != nil {
 		return s
 	}
 	if s.editing == nil {
@@ -385,6 +396,10 @@ func (s settingsModel) navKey(msg tea.KeyPressMsg, key string, svc Services) (se
 	case "a":
 		if s.section == secIndexers {
 			s.addIndexer()
+		}
+	case "i":
+		if (s.section == secIndexers || s.section == secDownloaders) && svc.Import != nil {
+			s.openImport()
 		}
 	case "x":
 		if s.section == secIndexers && cur.ix >= 0 {
@@ -601,10 +616,18 @@ func (s settingsModel) hints() string {
 			return "type new value · enter save · esc cancel · ctrl+u clear"
 		}
 		return "enter save · esc cancel"
+	case s.imp != nil && len(s.imp.replace) > 0:
+		return "y replace · n skip · esc close"
+	case s.imp != nil && s.imp.offers:
+		return "↑↓ move · space tick · enter add · esc cancel"
+	case s.imp != nil:
+		return "↑↓ move · enter fetch · esc close"
 	case s.listFocus:
 		return "↑↓ move · enter open · tab form · ctrl+s save · esc back"
 	case s.section == secIndexers:
-		return "↑↓ move · enter edit · a add · x remove · t test · ctrl+s save · esc back"
+		return "↑↓ move · enter edit · a add · x remove · i import · t test · ctrl+s save · esc back"
+	case s.section == secDownloaders:
+		return "↑↓ move · enter edit · i import · t test · ctrl+s save · esc back"
 	default:
 		return "↑↓ move · enter edit · t test · ctrl+s save · esc back"
 	}
@@ -613,6 +636,6 @@ func (s settingsModel) hints() string {
 // consumesEsc reports whether esc belongs to the model rather than to
 // leaving the screen.
 func (s settingsModel) consumesEsc() bool {
-	return s.editing != nil || s.capture != nil || s.confirming != confirmNone || s.err != "" ||
+	return s.editing != nil || s.capture != nil || s.imp != nil || s.confirming != confirmNone || s.err != "" ||
 		(s.section == secIndexers && s.open >= 0 && !s.listFocus)
 }

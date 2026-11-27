@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"runtime"
 
+	"github.com/Nomadcxx/yorkie/internal/arrimport"
 	"github.com/Nomadcxx/yorkie/internal/catalog"
 	"github.com/Nomadcxx/yorkie/internal/config"
 	"github.com/Nomadcxx/yorkie/internal/downloader"
@@ -65,6 +66,10 @@ type Services struct {
 	// discovered in a .env file, it goes to the default config.toml
 	// location instead: yorkie never rewrites an environment file.
 	Save func(*config.Config) error
+	// Import reads one *arr service's importable offers. Prowlarr answers
+	// with indexers only; Sonarr and Radarr answer with both lists. The
+	// errors come from the arrimport client and never carry the key.
+	Import func(ctx context.Context, kind, baseURL, apiKey string) ([]arrimport.IndexerOffer, []arrimport.ClientOffer, error)
 	// Rebuild re-creates the runtime from an edited config, reusing the
 	// open database, and returns services wired with the same seams.
 	Rebuild func(ctx context.Context, cfg *config.Config) (Services, error)

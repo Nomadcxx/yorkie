@@ -435,8 +435,12 @@ func TestSettingsHints(t *testing.T) {
 		t.Fatalf("hints = %q, want %q", got, want)
 	}
 	s.section = secIndexers
-	if got, want := s.hints(), "↑↓ move · enter edit · a add · x remove · t test · ctrl+s save · esc back"; got != want {
+	if got, want := s.hints(), "↑↓ move · enter edit · a add · x remove · i import · t test · ctrl+s save · esc back"; got != want {
 		t.Fatalf("indexer hints = %q, want %q", got, want)
+	}
+	s.section = secDownloaders
+	if got, want := s.hints(), "↑↓ move · enter edit · i import · t test · ctrl+s save · esc back"; got != want {
+		t.Fatalf("downloader hints = %q, want %q", got, want)
 	}
 	s.listFocus = true
 	if got, want := s.hints(), "↑↓ move · enter open · tab form · ctrl+s save · esc back"; got != want {

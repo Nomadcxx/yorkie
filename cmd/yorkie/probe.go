@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Nomadcxx/yorkie/internal/arrimport"
 	"github.com/Nomadcxx/yorkie/internal/audiobookshelf"
 	"github.com/Nomadcxx/yorkie/internal/config"
 	"github.com/Nomadcxx/yorkie/internal/downloader/qbittorrent"
@@ -23,6 +24,10 @@ import (
 // probeTimeout bounds one connectivity check: a service that is configured
 // but unreachable should say so in human time, not hold the settings screen.
 const probeTimeout = 15 * time.Second
+
+// importTimeout bounds one fetch of a service's offers, which reads two
+// endpoints and may meet a cold server on a LAN.
+const importTimeout = 20 * time.Second
 
 // probe runs a single service's own health check without building the rest of
 // the runtime. Targets are "abooklink", "audiobookbay", "qbittorrent",
@@ -171,4 +176,29 @@ func rebuildOn(db *store.DB, base tui.Services) func(context.Context, *config.Co
 		return out, nil
 	}
 	return rebuild
+}
+
+// importServices reads one *arr service's importable offers for the settings
+// screen. Prowlarr answers with indexers only; Sonarr and Radarr answer with
+// both lists. The errors come from the arrimport client and never carry the
+// API key.
+func importServices(ctx context.Context, kind, baseURL, apiKey string) ([]arrimport.IndexerOffer, []arrimport.ClientOffer, error) {
+	ctx, cancel := context.WithTimeout(ctx, importTimeout)
+	defer cancel()
+	client, err := arrimport.New(arrimport.Kind(kind), baseURL, apiKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	indexers, err := client.Indexers(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if arrimport.Kind(kind) == arrimport.Prowlarr {
+		return indexers, nil, nil
+	}
+	clients, err := client.DownloadClients(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return indexers, clients, nil
 }
