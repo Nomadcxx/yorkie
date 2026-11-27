@@ -1,0 +1,38 @@
+name: Release
+
+# v* tags publish a release; a manual run only verifies the build (dry run).
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Releases publish one at a time; never kill an in-flight publish.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      # Tag pushes carry the version; dispatches build throwaway archives.
+      VERSION: ${{ github.event_name == 'push' && github.ref_name || '0.0.0-dryrun' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test, build and vet
+        run: make verify
+      - name: Build release archives
+        run: make dist VERSION="${VERSION#v}"
+      - name: Publish release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

@@ -1,8 +1,12 @@
 PREFIX ?= $(HOME)/.local
 BINARY := bin/yorkie
+INSTALLER := bin/yorkie-installer
 VERSION ?= dev
+DIST := dist
+# The release matrix install.sh maps machines onto.
+PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
-.PHONY: build test race run verify install
+.PHONY: build test race run verify install installer dist
 build:
 	mkdir -p bin
 	CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags "-X main.version=$(VERSION)" -o "$(BINARY)" ./cmd/yorkie
@@ -22,6 +26,31 @@ verify: test build
 
 install: build
 	install -Dm755 "$(BINARY)" "$(PREFIX)/bin/yorkie"
+
+installer:
+	mkdir -p bin
+	CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags "-X main.version=$(VERSION)" -o "$(INSTALLER)" ./cmd/installer
+
+# dist builds the release archives: one tarball per platform with yorkie and
+# yorkie-installer at the top level, plus SHA256SUMS over them. Names carry the
+# version without the leading v, matching what install.sh downloads.
+dist:
+	@set -e; \
+	rm -rf "$(DIST)"; \
+	mkdir -p "$(DIST)"; \
+	for platform in $(PLATFORMS); do \
+		os=$${platform%/*}; arch=$${platform#*/}; \
+		stage="$(DIST)/staging/$${os}_$${arch}"; \
+		mkdir -p "$$stage"; \
+		for command in yorkie installer; do \
+			name=yorkie; [ "$$command" = installer ] && name=yorkie-installer; \
+			CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -buildvcs=false -trimpath \
+				-ldflags "-s -w -X main.version=$(VERSION)" -o "$$stage/$$name" ./cmd/$$command; \
+		done; \
+		tar -czf "$(DIST)/yorkie_$(VERSION)_$${os}_$${arch}.tar.gz" -C "$$stage" yorkie yorkie-installer; \
+	done; \
+	rm -rf "$(DIST)/staging"; \
+	cd "$(DIST)" && sha256sum yorkie_*.tar.gz > SHA256SUMS
 
 .PHONY: live
 live:
