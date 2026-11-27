@@ -18,9 +18,9 @@ The script needs a terminal and refuses to run as root. It picks the release
 archive for your system (Linux or macOS, amd64 or arm64), checks its SHA-256
 checksum, installs `yorkie` into `~/.local/bin` (the installer lets you change
 the folder) and never uses sudo. The installer then creates Yorkie's folders,
-offers to convert an old `.env`, and prints a PATH line you can add to your
-shell's own config; it does not edit your shell files for you. To install from
-a clone instead:
+converts an old `.env` in your configuration folder when no `config.toml`
+exists yet, and prints a PATH line you can add to your shell's own config; it
+does not edit your shell files for you. To install from a clone instead:
 
 ```sh
 git clone https://github.com/Nomadcxx/yorkie.git && cd yorkie && go run ./cmd/installer
@@ -137,6 +137,7 @@ yorkie release --yes SOURCE:ID
 yorkie queue [--json] [--watch]
 yorkie pause|resume [--json] BACKEND:ID
 yorkie doctor [--json]
+yorkie --env-file PATH migrate-env
 ```
 
 Exit status is 0 on success, 1 on failure and 2 for usage errors.

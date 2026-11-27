@@ -31,7 +31,7 @@ mutually exclusive:
 
 ```sh
 yorkie --config PATH …      # use another config.toml (written by saves)
-yorkie --env-file PATH …    # read a legacy .env file (never written)
+yorkie --env-file PATH …    # run from a legacy .env file (the file is never written)
 ```
 
 ## Sources
@@ -63,12 +63,12 @@ colour = 211            # optional: 0–255 or "#rrggbb"
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `name` | string | — | the id stored with every result, so history keeps working. Lower-case letters, digits and dashes, unique, and it cannot change later — Settings locks it once the file is saved. `audiobookbay` and `abooklink` are reserved |
+| `name` | string | — | the id stored with every result, so history keeps working. Lower-case letters, digits and dashes, at most 32 characters, unique, and it cannot change later — Settings locks it once the file is saved. `audiobookbay` and `abooklink` are reserved |
 | `label` | string | the `name` | display name in the Sources list |
 | `url` | string | — | feed base URL, absolute http(s), no credentials, query or fragment |
 | `api_key` | string | — | set together with `url`; sent as a `apikey` query parameter |
 | `categories` | list of integers | `[3030]` | the Newznab categories to search |
-| `colour` | integer or string | preset or none | `0`–`255` or `"#rrggbb"`; the list colour for this source |
+| `colour` | integer or string | auto | `0`–`255` or `"#rrggbb"`; left empty, the indexer takes the next palette colour no other source uses |
 
 Indexers are search-only. Their results are NZBs, so they download via
 SABnzbd.
@@ -128,8 +128,9 @@ section looks like every earlier version.
 
 `[theme.sources]` gives each source its own list colour, one line per source
 name. The built-ins default to `audiobookbay = 215`, `abooklink = 111`,
-`althub = 185`, `nzbgeek = 211`, `dognzb = 149`; your indexers fall back to
-their `colour` key or no colour.
+`althub = 185`, `nzbgeek = 211`, `dognzb = 149`; an indexer missing from it
+takes its `colour` key, and an indexer with no colour at all takes the next
+palette colour no other source uses.
 
 ## Keys
 
@@ -180,8 +181,9 @@ have under those names; they do not create them.
 
 Older versions kept configuration in a `.env` file. Yorkie converts it on
 first run when `config.toml` is missing and a `.env` sits in the configuration
-directory. The installer offers the same step. To migrate another file by
-hand:
+directory. The installer runs the same conversion automatically: a `.env`
+sitting there with no `config.toml` yet is migrated without a prompt.
+To migrate another file by hand:
 
 ```sh
 yorkie --env-file OLD.env migrate-env
@@ -200,4 +202,6 @@ and the older labelled layout with sections like `AudiobookBay:` and keys
 `URL`, `user`, `pass`, `API`, `category`.
 
 `--env-file` on its own still reads a `.env` for one run without changing
-anything, which is what the tests and the smoke script use.
+it. The `.env` file is never written; if you change settings and save during a
+run started with `--env-file`, Yorkie writes `config.toml` at the default
+location and leaves the `.env` untouched.
