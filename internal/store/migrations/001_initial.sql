@@ -1,0 +1,35 @@
+CREATE TABLE entries (
+    source TEXT NOT NULL CHECK (source <> '' AND instr(source, ':') = 0),
+    source_id TEXT NOT NULL CHECK (source_id <> ''),
+    kind TEXT NOT NULL CHECK (kind IN ('torrent', 'nzb')),
+    title TEXT NOT NULL CHECK (title <> ''),
+    author TEXT NOT NULL DEFAULT '',
+    narrator TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    cover_url TEXT NOT NULL DEFAULT '',
+    source_url TEXT NOT NULL DEFAULT '',
+    categories_json TEXT NOT NULL,
+    format TEXT NOT NULL DEFAULT '',
+    size_bytes INTEGER NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),
+    published_at INTEGER,
+    updated_at INTEGER,
+    first_seen_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    seen_at INTEGER,
+    downloaded_at INTEGER,
+    details_fetched_at INTEGER,
+    PRIMARY KEY (source, source_id)
+);
+CREATE TABLE downloads (
+    source TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    backend TEXT NOT NULL CHECK (backend <> ''),
+    category TEXT NOT NULL CHECK (category <> ''),
+    expected_remote_id TEXT,
+    remote_id TEXT CHECK (remote_id <> ''),
+    reserved_at INTEGER NOT NULL,
+    submitted_at INTEGER,
+    PRIMARY KEY (source, source_id),
+    FOREIGN KEY (source, source_id) REFERENCES entries (source, source_id),
+    CHECK ((remote_id IS NULL) = (submitted_at IS NULL))
+);

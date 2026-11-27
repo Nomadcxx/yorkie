@@ -1,0 +1,9 @@
+# Test fixtures whose hex strings are torrent info-hashes or Newznab GUIDs,
+# exempt from the pattern search (the literal .env value search still applies).
+internal/cli/cli_test.go
+internal/downloader/qbittorrent/client_test.go
+internal/integration/pipeline_test.go
+internal/source/audiobookbay/provider_test.go
+internal/source/audiobookbay/testdata/detail.html
+internal/source/newznab/provider_test.go
+internal/source/newznab/testdata/search.xml

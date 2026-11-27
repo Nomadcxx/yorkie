@@ -1,0 +1,573 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/Nomadcxx/yorkie/internal/catalog"
+	"github.com/Nomadcxx/yorkie/internal/config"
+	"github.com/Nomadcxx/yorkie/internal/cover"
+	terminal "github.com/charmbracelet/x/ansi"
+)
+
+const (
+	screenHome = iota
+	screenResults
+	screenDownloads
+	screenSources
+)
+
+var (
+	tabs = [...]string{"F1 Home", "F2 Results", "F3 Downloads", "F4 Sources"}
+	// tabKeys switch screens: F1–F4 by position, Tab and Shift+Tab in turn.
+	tabKeys = []string{"f1", "f2", "f3", "f4", "tab", "shift+tab"}
+)
+
+type App struct {
+	config        *config.Config
+	ctx           context.Context
+	svc           Services
+	width, height int
+	screen        int
+	noColor       bool
+
+	editing bool
+	input   string
+
+	home      homeModel
+	results   resultsModel
+	downloads downloadsModel
+
+	// quitting holds a quit that waits for y while a submission is in flight.
+	quitting bool
+
+	polling        bool
+	pollGeneration int
+	toast          string
+	toastID        int
+}
+
+type toastExpiredMsg struct{ id int }
+
+func NewApp(cfg *config.Config, noColor bool) App {
+	return App{config: cfg, ctx: context.Background(), width: 80, height: 24, noColor: noColor, results: resultsModel{title: "No search yet"}}
+}
+
+func (m App) WithServices(ctx context.Context, svc Services) App {
+	m.ctx, m.svc = ctx, svc
+	return m
+}
+
+func (m App) style() style { return style{noColor: m.noColor} }
+
+// Init starts the first poll through Update, which records it as running.
+func (m App) Init() tea.Cmd {
+	generation := m.pollGeneration
+	return tea.Batch(homeCmd(m.ctx, m.svc.Catalog), func() tea.Msg { return queueTickMsg{generation} })
+}
+
+func (m App) notify(text string) (App, tea.Cmd) {
+	m.toastID++
+	m.toast = oneLine.Replace(catalog.CleanText(text, 300))
+	id := m.toastID
+	return m, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return toastExpiredMsg{id} })
+}
+
+// discover starts a search, or a browse of categories when text is empty,
+// cancelling the previous request.
+func (m App) discover(text string, categories []catalog.Category) (App, tea.Cmd) {
+	if m.svc.Catalog == nil {
+		return m.notify("No sources are configured")
+	}
+	r := &m.results
+	if r.cancel != nil {
+		r.cancel()
+	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	r.request++
+	if text != r.query || !slices.Equal(categories, r.categories) {
+		// A new query starts empty; a refresh keeps rows and selection.
+		r.entries, r.cursor, r.selected, r.offset, r.scroll = nil, 0, "", 0, 0
+	}
+	r.cancel, r.loading, r.err, r.sources = cancel, true, "", nil
+	r.query, r.categories, r.detail, r.confirm = text, categories, false, nil
+	r.title = fmt.Sprintf("Search %q", text)
+	if len(categories) > 0 {
+		names := make([]string, len(categories))
+		for i, category := range categories {
+			names[i] = categoryNames[category]
+		}
+		r.title = "Latest " + strings.Join(names, ", ")
+	}
+	m.screen = screenResults
+	return m, discoverCmd(ctx, m.svc.Catalog, r.request, text, categories)
+}
+
+func (m App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	next.settle()
+	return next, cmd
+}
+
+// settle clamps scroll positions and list offsets by laying out the visible
+// screen, so the model, not a View copy, keeps them.
+func (m *App) settle() {
+	height := m.bodyHeight()
+	switch m.screen {
+	case screenResults:
+		m.resultsBody(height)
+	case screenDownloads:
+		m.downloadsLines(m.width, height)
+	}
+}
+
+func (m App) update(msg tea.Msg) (App, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		cmd := m.transmitCover()
+		return m, cmd
+	case homeMsg:
+		m.home.newCounts, m.home.sources = msg.newCounts, msg.sources
+	case discoveryMsg:
+		if msg.request != m.results.request {
+			return m, nil
+		}
+		m.results.setEntries(msg.discovery.Entries, msg.done)
+		m.results.sources = msg.discovery.Sources
+		var next tea.Cmd
+		if msg.done {
+			m.results.loading = false
+			if msg.err != nil && len(m.results.entries) == 0 {
+				m.results.err = catalog.CleanText(msg.err.Error(), 200)
+			}
+			next = homeCmd(m.ctx, m.svc.Catalog)
+		} else if msg.next != nil {
+			next = waitDiscovery(msg.next)
+		}
+		m, cover := m.scheduleCover()
+		return m, tea.Batch(next, cover)
+	case openedMsg:
+		if m.results.opening == msg.key {
+			m.results.opening = ""
+		}
+		if msg.err != nil {
+			return m.notify("Details unavailable: " + msg.err.Error())
+		}
+		if msg.entry.DetailsFetchedAt == nil {
+			now := time.Now()
+			msg.entry.DetailsFetchedAt = &now
+		}
+		m.results.replace(msg.entry)
+		m, cover := m.scheduleCover()
+		return m, tea.Batch(cover, homeCmd(m.ctx, m.svc.Catalog))
+	case openedURLMsg:
+		if msg.err != nil {
+			return m.notify(msg.err.Error())
+		}
+	case coverDueMsg:
+		cmd := m.fetchCover(msg.key)
+		return m, cmd
+	case coverMsg:
+		r := &m.results
+		if msg.err != nil || msg.img == nil {
+			if r.fetches == nil {
+				r.fetches = map[string]bool{}
+			}
+			r.fetches[msg.key] = false
+			return m, nil
+		}
+		delete(r.fetches, msg.key)
+		if e, ok := r.current(); msg.key != r.coverWant || !ok || e.Key() != msg.key {
+			return m, nil
+		}
+		r.cover = coverState{key: msg.key, img: msg.img}
+		cmd := m.transmitCover()
+		return m, cmd
+	case submittedMsg:
+		return m.submitted(msg)
+	case queueMsg:
+		return m.queueUpdated(msg.snapshot)
+	case queueTickMsg:
+		if msg.generation == m.pollGeneration {
+			return m.poll()
+		}
+	case controlMsg:
+		return m.controlled(msg)
+	case toastExpiredMsg:
+		if msg.id == m.toastID {
+			m.toast = ""
+		}
+	case tea.PasteMsg:
+		if m.editing || (m.screen == screenHome && m.home.focus == focusSearch) {
+			m.addInput(msg.Content)
+		}
+	case tea.KeyPressMsg:
+		return m.key(msg)
+	}
+	return m, nil
+}
+
+// addInput appends typed or pasted text to the search box as one line,
+// capped at 120 cells.
+func (m *App) addInput(text string) {
+	m.input = terminal.Truncate(m.input+oneLine.Replace(catalog.Printable(text)), 120, "")
+}
+
+// quit ends the program. The caller also frees the Kitty cover after Run
+// returns, so a signal exit frees it too.
+func (m App) quit() (App, tea.Cmd) {
+	if m.results.cancel != nil {
+		m.results.cancel()
+	}
+	if m.svc.Kitty {
+		// Terminals may keep images per screen: free it on this one too.
+		return m, tea.Sequence(tea.Raw(cover.Delete(CoverID)), tea.Quit)
+	}
+	return m, tea.Quit
+}
+
+// askQuit quits, or asks first while a submission is in flight.
+func (m App) askQuit() (App, tea.Cmd) {
+	if len(m.results.submitting) > 0 {
+		m.quitting = true
+		return m, nil
+	}
+	return m.quit()
+}
+
+func (m App) key(msg tea.KeyPressMsg) (App, tea.Cmd) {
+	key := msg.String()
+	if key == "ctrl+c" {
+		return m.quit()
+	}
+	if m.quitting {
+		m.quitting = false
+		if key == "y" {
+			return m.quit()
+		}
+		return m, nil
+	}
+	if m.screen == screenHome && !slices.Contains(tabKeys[:4], key) {
+		return m.updateHome(msg)
+	}
+	if m.editing {
+		switch key {
+		case "esc":
+			m.editing = false
+		case "enter":
+			m.editing = false
+			if text := strings.TrimSpace(m.input); text != "" {
+				return m.discover(text, nil)
+			}
+		case "backspace":
+			if r := []rune(m.input); len(r) > 0 {
+				m.input = string(r[:len(r)-1])
+			}
+		case "tab", "shift+tab":
+		default:
+			m.addInput(msg.Text)
+		}
+		return m, nil
+	}
+	switch {
+	case slices.Contains(tabKeys, key) && (m.screen != screenResults || slices.Contains(tabKeys[:4], key)):
+		// Leaving a screen cancels its pending prompt; it never confirms one.
+		m.results.confirm, m.downloads.confirm, m.downloads.target = nil, "", ""
+	case m.screen == screenResults && m.results.confirm != nil:
+		return m.answerDownload(key)
+	case m.screen == screenDownloads && m.downloads.confirm != "":
+		return m.answerControl(key)
+	}
+	switch key {
+	case "q":
+		return m.askQuit()
+	case "f1", "f2", "f3", "f4":
+		return m.show(slices.Index(tabKeys, key))
+	case "tab", "shift+tab":
+		if m.screen == screenResults {
+			// Tab moves focus between the list and details panels.
+			m.results.detail = !m.results.detail
+			return m, nil
+		}
+		if key == "tab" {
+			return m.show((m.screen + 1) % len(tabs))
+		}
+		return m.show((m.screen + len(tabs) - 1) % len(tabs))
+	case "/":
+		if m.screen != screenResults {
+			m.home.focus = focusSearch
+			return m.show(screenHome)
+		}
+		m.editing, m.input = true, ""
+		return m, nil
+	}
+	switch m.screen {
+	case screenHome:
+		return m.updateHome(msg)
+	case screenResults:
+		return m.updateResults(msg)
+	case screenDownloads:
+		return m.updateDownloads(msg)
+	}
+	if key == "esc" {
+		m.screen = screenHome
+	}
+	return m, nil
+}
+
+// show switches to screen and starts what it needs.
+func (m App) show(screen int) (App, tea.Cmd) {
+	m.screen = screen
+	switch screen {
+	case screenHome:
+		m.editing = false
+		return m, homeCmd(m.ctx, m.svc.Catalog)
+	case screenResults:
+		cmd := m.transmitCover()
+		return m, cmd
+	case screenDownloads:
+		return m.poll()
+	}
+	return m, nil
+}
+
+func splitLines(s string) []string { return strings.Split(s, "\n") }
+
+// hints lists the screen's keys by priority and keeps the whole ones that fit.
+func (m App) hints() string {
+	var keys []string
+	e, hasEntry := m.results.current()
+	cover := hasEntry && e.CoverURL != ""
+	switch {
+	case m.editing:
+		keys = []string{"enter search", "esc cancel"}
+	case m.screen == screenHome && m.home.focus == focusSearch:
+		keys = []string{"type to search", "enter go", "tab next", "↓ categories", "ctrl+c quit"}
+	case m.screen == screenHome && m.home.focus < focusSearchButton:
+		keys = []string{"space tick", "enter browse", "tab next", "/ search", "q quit"}
+	case m.screen == screenHome:
+		keys = []string{"enter go", "tab next", "/ search", "q quit"}
+	case m.screen == screenResults && m.results.detail:
+		keys = []string{"↑↓ scroll", "d download", "esc back", "o source"}
+		if cover {
+			keys = append(keys, "c cover")
+		}
+		keys = append(keys, "tab list")
+	case m.screen == screenResults:
+		keys = []string{"↑↓ move", "enter details", "d download", "/ search", "esc home", "r refresh", "o source"}
+		if cover {
+			keys = append(keys, "c cover")
+		}
+		keys = append(keys, "tab details")
+	case m.screen == screenDownloads:
+		keys = []string{"↑↓ move", "p pause", "u resume", "esc home", "b backend", "s state", "r refresh"}
+	default:
+		keys = []string{"esc home", "q quit"}
+	}
+	var shown []string
+	for _, k := range keys {
+		if cells(strings.Join(append(shown, k), "  ")) <= m.width {
+			shown = append(shown, k)
+		}
+	}
+	return strings.Join(shown, "  ")
+}
+
+// footer is the status area: a prompt of up to three lines, a toast or the
+// hint line.
+func (m App) footer() []string {
+	st := m.style()
+	var lines []string
+	switch {
+	case m.quitting:
+		lines = append(wrap("A download is still being sent and may be left unresolved.", m.width), "Quit anyway? y quit · any other key cancels")
+	case m.screen == screenResults && m.results.confirm != nil:
+		lines = m.confirmPrompt()
+	case m.screen == screenDownloads && m.downloads.confirm != "":
+		item, _ := m.downloads.targetItem()
+		action := m.downloads.confirm
+		lines = prompt(m.width, strings.ToUpper(action[:1])+action[1:], item.Title, "on "+displayName(item.Backend), "y "+action+" · any other key cancels")
+	case m.toast != "":
+		return []string{st.accent(m.toast)}
+	case m.screen == screenHome:
+		return []string{center(st.dim(m.hints()), m.width)}
+	default:
+		return []string{st.dim(m.hints())}
+	}
+	if len(lines) > 3 {
+		// The question and the keys always show; the note gives way.
+		note := terminal.Truncate(strings.Join(lines[1:len(lines)-1], " "), m.width, "…")
+		lines = []string{lines[0], note, lines[len(lines)-1]}
+	}
+	for i := range lines {
+		lines[i] = st.warn(lines[i])
+	}
+	return lines
+}
+
+// prompt asks about title on one line, truncating only the title, and puts
+// each note on the lines below.
+func prompt(width int, verb, title, target string, notes ...string) []string {
+	room := max(width-cells(verb+` "" `+target+"?"), 1)
+	lines := []string{fmt.Sprintf(`%s "%s" %s?`, verb, terminal.Truncate(title, room, "…"), target)}
+	for _, note := range notes {
+		lines = append(lines, wrap(note, width)...)
+	}
+	return lines
+}
+
+func (m App) bodyHeight() int { return max(m.height-1-len(m.footer()), 1) }
+
+func (m App) View() tea.View {
+	st := m.style()
+	items := tabs
+	for i := range items {
+		if i == m.screen {
+			if m.noColor {
+				items[i] = "[" + items[i] + "]"
+			} else {
+				items[i] = st.accent(items[i])
+			}
+		} else {
+			items[i] = st.dim(items[i])
+		}
+	}
+	bar := strings.Join(items[:], "  ")
+	if cells(bar) > m.width {
+		bar = strings.Join(items[:], " ")
+	}
+
+	foot := m.footer()
+	height := max(m.height-1-len(foot), 1)
+	var body []string
+	switch m.screen {
+	case screenHome:
+		body = m.homeLines(m.width, height)
+	case screenResults:
+		body = m.resultsBody(height)
+	case screenDownloads:
+		body = m.downloadsLines(m.width, height)
+	case screenSources:
+		body = m.sourcesLines()
+	}
+
+	lines := []string{bar}
+	for i := range height {
+		line := ""
+		if i < len(body) {
+			line = body[i]
+		}
+		lines = append(lines, line)
+	}
+	lines = append(lines, foot...)
+	lines = lines[:min(len(lines), max(m.height, 1))]
+	for i := range lines {
+		lines[i] = terminal.Truncate(lines[i], max(m.width, 0), "")
+	}
+	view := tea.NewView(strings.Join(lines, "\n"))
+	view.AltScreen = true
+	return view
+}
+
+// resultsBody draws the list and details panels side by side, or the focused
+// one alone on a narrow terminal, under the search box while editing.
+func (m *App) resultsBody(height int) []string {
+	r := &m.results
+	st := m.style()
+	var out []string
+	if m.editing {
+		out = m.searchBox(m.width, true)
+		height = max(height-len(out), 3)
+	}
+	details := func(width int) []string {
+		lines := m.detailLines(width-4, height-2)
+		for i := range lines {
+			lines[i] = " " + lines[i]
+		}
+		return lines
+	}
+	// The search box holds focus while editing.
+	listFocus, detailFocus := !m.editing && !r.detail, !m.editing && r.detail
+	if !m.wideLayout() {
+		if r.detail {
+			return append(out, st.panel(m.detailTitle(), details(m.width), m.width, height, detailFocus, detailHue)...)
+		}
+		return append(out, st.panel(r.heading(), m.listLines(m.width-2, height-2), m.width, height, listFocus, listHue)...)
+	}
+	listWidth := m.listWidth()
+	left := st.panel(r.heading(), m.listLines(listWidth-2, height-2), listWidth, height, listFocus, listHue)
+	right := st.panel(m.detailTitle(), details(m.width-listWidth-1), m.width-listWidth-1, height, detailFocus, detailHue)
+	for i := range left {
+		out = append(out, left[i]+" "+right[i])
+	}
+	return out
+}
+
+// sourcesLines shows each configured service with its last known state, one
+// line each, so the screen fits short terminals.
+func (m App) sourcesLines() []string {
+	st := m.style()
+	c := m.config
+	row := func(name string, configured bool, state, detail string) string {
+		switch {
+		case !configured:
+			state = st.dim("not configured")
+		case state == "":
+			state = st.dim("not checked yet")
+		}
+		if detail != "" && configured {
+			state += st.dim(" · " + detail)
+		}
+		return "  " + fit(displayName(name), 15) + state
+	}
+	source := func(name string) string {
+		status, ok := m.home.sources[name]
+		switch {
+		case !ok:
+			return ""
+		case status.Error != "":
+			return st.bad(status.Error)
+		}
+		return st.good("ok")
+	}
+	backend := func(name string) string {
+		if err := m.downloads.snapshot.BackendError[name]; err != "" {
+			return st.bad("offline: " + err)
+		}
+		if _, ok := m.downloads.snapshot.Observed[name]; ok {
+			return st.good("ok")
+		}
+		return ""
+	}
+	library := ""
+	switch {
+	case m.downloads.snapshot.LibraryError != "":
+		library = st.bad(m.downloads.snapshot.LibraryError)
+	case m.downloads.loaded:
+		library = st.good("ok")
+	}
+	covers := "URL fallback"
+	if m.svc.Kitty {
+		covers = "inline (Kitty)"
+	}
+	return []string{
+		st.accent("Sources"),
+		row("audiobookbay", c.BayURL != "", source("audiobookbay"), ""),
+		row("abooklink", c.AbookURL != "", source("abooklink"), ""),
+		st.accent("Indexers"),
+		row("althub", c.AltHUBURL != "", source("althub"), "search only"),
+		row("nzbgeek", c.NZBgeekURL != "", source("nzbgeek"), "search only"),
+		row("dognzb", c.DOGnzbURL != "", source("dognzb"), "search only"),
+		st.accent("Downloaders"),
+		row("qbittorrent", c.QBittorrentURL != "", backend("qbittorrent"), "category "+c.QBittorrentCategory),
+		row("sabnzbd", c.SABnzbdURL != "", backend("sabnzbd"), "category "+c.SABnzbdCategory),
+		st.accent("Library"),
+		row("Audiobookshelf", c.AudiobookshelfURL != "", library, ""),
+		st.accent("Covers") + "  " + covers + st.dim(fmt.Sprintf(" · protocol %s", c.CoverProtocol)),
+	}
+}

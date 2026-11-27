@@ -1,0 +1,12 @@
+/bin/
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+*.log
+/.superpowers/
+/yorkie
+/tork/
+/docs/plans/
+*.bak

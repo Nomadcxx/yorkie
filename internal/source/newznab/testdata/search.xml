@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">
+<channel>
+<title>indexer</title>
+<newznab:response offset="0" total="2" />
+<item>
+	<title>Frank Herbert&#039;s &#039;Dune&#039;, Bk 3 - Children of Dune M4B</title>
+	<guid isPermaLink="true">{{BASE}}/details/5f1c60356974ceaa6520f15307074252</guid>
+	<link>{{BASE}}/getnzb/5f1c60356974ceaa6520f15307074252.nzb&amp;i=1&amp;r=SECRETKEY</link>
+	<comments>{{BASE}}/details/5f1c60356974ceaa6520f15307074252#comments</comments>
+	<pubDate>Thu, 12 Jun 2025 09:30:22 +0000</pubDate>
+	<category>Audio &gt; Audiobook</category>
+	<description>Frank Herbert&#039;s &#039;Dune&#039;, Bk 3 - Children of Dune</description>
+	<enclosure url="{{BASE}}/getnzb/5f1c60356974ceaa6520f15307074252.nzb&amp;r=SECRETKEY" length="207425944" type="application/x-nzb" />
+	<newznab:attr name="category" value="3030" />
+	<newznab:attr name="size" value="207425944" />
+	<newznab:attr name="guid" value="5f1c60356974ceaa6520f15307074252" />
+</item>
+<item>
+	<title>Dune Caladan 03-The Heir of Caladan</title>
+	<guid isPermaLink="true">{{BASE}}/geekseek.php?guid=a469695cda3a775d5442303a9d730375</guid>
+	<link>{{BASE}}/api?t=get&amp;id=a469695cda3a775d5442303a9d730375&amp;apikey=SECRETKEY</link>
+	<pubDate>Sat, 11 Apr 2026 19:31:06 +0000</pubDate>
+	<enclosure url="{{BASE}}/api?t=get&amp;id=a469695cda3a775d5442303a9d730375&amp;apikey=SECRETKEY" length="1088206000" type="application/x-nzb"/>
+	<newznab:attr name="guid" value="a469695cda3a775d5442303a9d730375"/>
+</item>
+<item>
+	<title>No guid here</title>
+</item>
+</channel>
+</rss>
