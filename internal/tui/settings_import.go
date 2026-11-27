@@ -182,6 +182,24 @@ func (s settingsModel) setImportText(v string) {
 	}
 }
 
+// pasteImport appends pasted text to the focused URL or API key row under
+// the same cell cap as typing; the kind and fetch rows take nothing. The
+// key row keeps rendering only its length.
+func (s settingsModel) pasteImport(text string) settingsModel {
+	imp := s.imp
+	if imp.fetching || imp.offers || len(imp.replace) > 0 {
+		return s // the list and the prompts take keys, not pasted text
+	}
+	for _, r := range text {
+		v := s.importText()
+		if cells(v)+cells(string(r)) > 120 {
+			break
+		}
+		s.setImportText(v + string(r))
+	}
+	return s
+}
+
 // startFetch runs svc.Import once. Prowlarr serves no download clients, so
 // from the Downloaders dialog it never calls the seam.
 func (s settingsModel) startFetch(svc Services) (settingsModel, tea.Cmd) {
@@ -237,12 +255,14 @@ func (s settingsModel) applyIndexers() settingsModel {
 			continue
 		}
 		if at := s.matchIndexer(offer.URL); at >= 0 {
-			if offer.APIKey == "" {
-				continue // a keyless offer leaves the working entry alone
-			}
 			ix := &s.draft.Indexers[at]
-			ix.Label, ix.APIKey = offer.Name, offer.APIKey
+			ix.Label = offer.Name
 			ix.Categories = importCategories(offer)
+			if offer.APIKey != "" {
+				ix.APIKey = offer.APIKey
+			} else if offer.NeedsKey && ix.APIKey == "" {
+				s.needSecret[indexerTarget+ix.Name+"\x00API key"] = true
+			}
 			first = minAt(first, at)
 			continue
 		}

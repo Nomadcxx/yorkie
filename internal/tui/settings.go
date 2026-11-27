@@ -291,11 +291,15 @@ func (s settingsModel) editKey(msg tea.KeyPressMsg, key string) (settingsModel, 
 
 // paste inserts bracketed-paste text into the open editor, opening one for
 // the focused field first, the way typing does. Line breaks are stripped;
-// a pasted secret stays hidden behind its length.
+// a pasted secret stays hidden behind its length. With the import dialog
+// open the text goes to the focused import row instead.
 func (s settingsModel) paste(text string) settingsModel {
 	text = strings.NewReplacer("\r", "", "\n", "").Replace(text)
-	if text == "" || s.confirming != confirmNone || s.capture != nil || s.imp != nil {
+	if text == "" || s.confirming != confirmNone || s.capture != nil {
 		return s
+	}
+	if s.imp != nil {
+		return s.pasteImport(text)
 	}
 	if s.editing == nil {
 		if s.listFocus {

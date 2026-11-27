@@ -291,7 +291,7 @@ func (m App) update(msg tea.Msg) (App, tea.Cmd) {
 		if msg.id == m.toastID {
 			m.toast = ""
 		}
-	case probeDoneMsg:
+	case probeDoneMsg, importDoneMsg:
 		var cmd tea.Cmd
 		m.settings, cmd = m.settings.update(msg, m.svc)
 		return m, cmd

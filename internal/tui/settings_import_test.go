@@ -180,7 +180,8 @@ func TestImportUpdatesSameURL(t *testing.T) {
 		t.Fatalf("updated indexer = %+v", first)
 	}
 	kept := s.draft.Indexers[1]
-	if kept.Label != "keep" || kept.APIKey != "altkey" {
+	if kept.Label != "OldName" || kept.APIKey != "altkey" ||
+		len(kept.Categories) != 1 || kept.Categories[0] != 3030 {
 		t.Fatalf("keyless offer changed %+v", kept)
 	}
 	if s.field != 0 {
@@ -624,5 +625,71 @@ func TestImportHintsAndEscOwnership(t *testing.T) {
 	pressSettings(t, &s, svc, "i")
 	if !s.consumesEsc() {
 		t.Fatal("esc in the import form belongs to the app")
+	}
+}
+
+// A fetch is answered through the running program, not a direct model call,
+// so App.Update must route importDoneMsg like it routes probeDoneMsg.
+func TestImportDoneRoutesThroughApp(t *testing.T) {
+	spy := &importSpy{indexers: []arrimport.IndexerOffer{{Name: "NZBgeek", URL: "https://api.nzbgeek.info"}}}
+	cfg := config.Default()
+	cfg.Exists = true
+	app := NewApp(cfg, true).WithServices(context.Background(), spy.services())
+	app = pumpApp(t, app, tea.WindowSizeMsg{Width: 120, Height: 24})
+	app = pressApp(t, app, "f5", "tab", "down", "enter", "i", "down", "down", "down", "enter")
+	if app.settings.imp == nil || !app.settings.imp.offers {
+		t.Fatal("App.Update never delivered the offers")
+	}
+	if !strings.Contains(app.View().Content, "[ ] NZBgeek") {
+		t.Fatalf("the app view shows no offers:\n%s", app.View().Content)
+	}
+}
+
+// Setup shares the model, so it must forward every message the model
+// handles: a service test's result and an import's offers both have to
+// reach the model through setupModel.Update and show up in the view.
+func TestSetupForwardsModelMessages(t *testing.T) {
+	svc := (&importSpy{indexers: []arrimport.IndexerOffer{{Name: "NZBgeek", URL: "https://api.nzbgeek.info"}}}).services()
+	svc.Probe = func(context.Context, *config.Config, string) error { return nil }
+	m := NewSetup(config.Default(), true, svc).(setupModel)
+	m = sendSetup(t, m, "t") // the focused abook.link row tests its service
+	if res := m.settings.results["abooklink"]; !res.ok {
+		t.Fatal("setup never recorded the probe result")
+	}
+	if !strings.Contains(m.View().Content, "ok") {
+		t.Fatalf("the setup view shows no test result:\n%s", m.View().Content)
+	}
+	m.settings.section = secIndexers
+	m = sendSetup(t, m, "i", "down", "down", "down", "enter")
+	if m.settings.imp == nil || !m.settings.imp.offers {
+		t.Fatal("setup never delivered the offers")
+	}
+	if view := m.View().Content; !strings.Contains(view, "[ ] NZBgeek") {
+		t.Fatalf("the setup view shows no offers:\n%s", view)
+	}
+}
+
+// A paste while the dialog is open goes to the focused row: whole text
+// into the URL, and the API key row keeps its length-only rendering.
+func TestImportPastesIntoRows(t *testing.T) {
+	cfg := config.Default()
+	cfg.Exists = true
+	app := NewApp(cfg, true).WithServices(context.Background(), (&importSpy{}).services())
+	app = pumpApp(t, app, tea.WindowSizeMsg{Width: 120, Height: 24})
+	app = pressApp(t, app, "f5", "tab", "down", "enter", "i", "down")
+	app = pumpApp(t, app, tea.PasteMsg{Content: "https://sonarr.test\r\ntrailing"})
+	if got, want := app.settings.imp.url, "https://sonarr.testtrailing"; got != want {
+		t.Fatalf("pasted url = %q, want %q", got, want)
+	}
+	app = pressApp(t, app, "down")
+	app = pumpApp(t, app, tea.PasteMsg{Content: strings.Repeat("k", 200)})
+	if len(app.settings.imp.key) != 120 {
+		t.Fatalf("the pasted key kept %d chars, want the 120-cell cap", len(app.settings.imp.key))
+	}
+	if app.settings.dirty() {
+		t.Fatal("the paste touched the draft")
+	}
+	if view := app.View().Content; strings.Contains(view, "kkkk") || !strings.Contains(view, "120 chars") {
+		t.Fatalf("the pasted key was rendered:\n%s", view)
 	}
 }

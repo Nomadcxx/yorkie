@@ -75,10 +75,14 @@ func (m setupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cfg = msg.cfg
 		m.pal = themePalette(msg.cfg, m.svc.Sources)
 		m.keys = newBindings(msg.cfg.Keys)
-	case tea.PasteMsg:
-		m.settings, _ = m.settings.update(msg, m.svc)
 	case tea.KeyPressMsg:
 		return m.key(msg)
+	default:
+		// Everything else the settings model answers — service tests and
+		// import offers included — goes straight to it.
+		var cmd tea.Cmd
+		m.settings, cmd = m.settings.update(msg, m.svc)
+		return m, cmd
 	}
 	return m, nil
 }
