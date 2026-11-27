@@ -26,8 +26,8 @@ var (
 	tabs = [...]string{"F1 Home", "F2 Results", "F3 Downloads", "F4 Sources", "F5 Settings"}
 	// tabKeys switch screens: F1–F5 by position, Tab and Shift+Tab in turn.
 	tabKeys = []string{"f1", "f2", "f3", "f4", "f5", "tab", "shift+tab"}
-	// fKeys are the function keys alone: they switch screens even while the
-	// settings model is editing or capturing a key.
+	// fKeys are the function keys alone: they always switch screens, even
+	// while the settings model is editing, capturing a key or prompting.
 	fKeys = tabKeys[:5]
 )
 
@@ -387,14 +387,15 @@ func (m App) key(msg tea.KeyPressMsg) (App, tea.Cmd) {
 		return m, nil
 	}
 	if m.screen == screenSettings {
-		// The settings model owns keys while it is engaged: an open editor,
-		// a prompt, an armed capture or the section pane. At rest, Tab and
-		// Shift+Tab keep cycling screens; F-keys always switch tabs.
-		s := m.settings
-		engaged := s.editing != nil || s.capture != nil || s.confirming != confirmNone || s.listFocus
-		if engaged || !slices.Contains(tabKeys, key) {
+		if !slices.Contains(fKeys, key) {
+			// The settings model owns everything else: Tab and Shift+Tab
+			// move between its panes, like Results.
 			return m.updateSettings(msg)
 		}
+		// F1–F5 always switch screens; leaving closes an open editor with
+		// its buffer kept in the draft, disarms a capture and cancels a
+		// prompt unanswered.
+		m.settings = m.settings.detached()
 	}
 	switch {
 	case slices.Contains(tabKeys, key) && (m.screen != screenResults || slices.Contains(fKeys, key)):
@@ -484,6 +485,9 @@ func (m App) applied(cfg *config.Config) (App, tea.Cmd) {
 		m.results.cancel()
 		m.results.loading = false
 	}
+	// The cancelled search may still have a message in flight; bumping the
+	// request id makes the results model drop it.
+	m.results.request++
 	// The settings seams are not rebuilt from the config: a Services that
 	// omits one keeps the old one. Kitty comes from the new config.
 	if out.Covers == nil {

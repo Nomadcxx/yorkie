@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/Nomadcxx/yorkie/internal/catalog"
 	"github.com/Nomadcxx/yorkie/internal/config"
 )
 
@@ -55,8 +56,8 @@ func TestFirstRunOpensSettings(t *testing.T) {
 	}
 }
 
-// F5 shows Settings; its draft survives switching away and back, at rest Tab
-// cycles screens, and from the section pane Tab returns to the form.
+// F5 shows Settings; its draft survives pane toggles and leaving with an
+// F-key, and Tab/Shift+Tab move between the two panes like Results.
 func TestF5ShowsSettingsAndKeepsDraft(t *testing.T) {
 	h := newHarness(t, 120)
 	h.press("f5")
@@ -82,19 +83,104 @@ func TestF5ShowsSettingsAndKeepsDraft(t *testing.T) {
 		t.Fatal("the draft is clean after returning")
 	}
 	h.press("tab")
-	if b := h.app(); b.screen != screenHome {
-		t.Fatalf("tab at rest on Settings: screen %d, want Home", b.screen)
-	}
-	h.press("f5")
-	if b := h.app(); !b.settings.dirty() || b.settings.draft.AbookURL != "z" {
-		t.Fatal("the draft did not survive the tab cycle")
-	}
 	b := h.app()
+	if b.screen != screenSettings || !b.settings.listFocus {
+		t.Fatalf("tab on Settings: screen %d, list focus %v", b.screen, b.settings.listFocus)
+	}
+	if !b.settings.dirty() || b.settings.draft.AbookURL != "z" {
+		t.Fatal("the pane toggle lost the draft")
+	}
 	b.settings.listFocus = true
 	h.model = b
-	h.press("tab")
+	h.send(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab, Mod: tea.ModShift}))
 	if b := h.app(); b.screen != screenSettings || b.settings.listFocus {
-		t.Fatalf("tab from the section pane: screen %d, list focus %v", b.screen, b.settings.listFocus)
+		t.Fatalf("shift+tab on Settings: screen %d, list focus %v", b.screen, b.settings.listFocus)
+	}
+}
+
+// The Keys section is reachable by keyboard alone: Tab to the section pane,
+// down to Keys, Tab back to the form, Enter arms the capture.
+func TestSectionPaneByKeyboard(t *testing.T) {
+	h := newHarness(t, 120)
+	h.press("f5", "tab")
+	if !h.app().settings.listFocus {
+		t.Fatal("tab did not focus the section pane")
+	}
+	for i := 0; i <= secKeys; i++ {
+		h.press("down")
+	}
+	if got := h.app().settings.section; got != secKeys {
+		t.Fatalf("section %d, want Keys", got)
+	}
+	h.press("tab", "enter")
+	if s := h.app().settings; s.editing != nil || s.capture == nil {
+		t.Fatalf("enter in the form pane: editing %v, capture %v", s.editing != nil, s.capture != nil)
+	}
+}
+
+// F1–F5 always leave Settings: an open editor keeps its buffer in the
+// draft, an armed capture disarms and a save prompt is cancelled, not
+// answered.
+func TestFKeysLeaveSettings(t *testing.T) {
+	h := newHarness(t, 120)
+	h.press("f5", "enter", "z", "f2")
+	if a := h.app(); a.screen != screenResults {
+		t.Fatalf("f2 while editing: screen %d, want Results", a.screen)
+	}
+	h.press("f5")
+	if a := h.app(); a.settings.editing != nil || a.settings.draft.AbookURL != "z" || !a.settings.dirty() {
+		t.Fatalf("leaving an editor: editing %v, draft %q", a.settings.editing != nil, a.settings.draft.AbookURL)
+	}
+	b := h.app()
+	b.settings.section, b.settings.field = secKeys, 0
+	h.model = b
+	h.press("enter")
+	if h.app().settings.capture == nil {
+		t.Fatal("enter did not arm the capture")
+	}
+	h.press("f1")
+	if a := h.app(); a.screen != screenHome || a.settings.capture != nil {
+		t.Fatalf("f1 while capturing: screen %d, capture %v", a.screen, a.settings.capture != nil)
+	}
+	h.press("f5")
+	if h.app().settings.capture != nil {
+		t.Fatal("the capture stayed armed after leaving")
+	}
+	c := h.app()
+	c.settings.confirming = confirmSave
+	h.model = c
+	h.press("f3")
+	if a := h.app(); a.screen != screenDownloads {
+		t.Fatalf("f3 with the save prompt: screen %d, want Downloads", a.screen)
+	}
+	h.press("f5")
+	if s := h.app().settings; s.confirming != confirmNone || s.editing != nil || s.capture != nil {
+		t.Fatal("the save prompt or an editor survived leaving Settings")
+	}
+}
+
+// The stale message guard: after a save and rebuild, results from a search
+// issued with the old request id must not land in the new state.
+func TestAppliedIgnoresStaleDiscovery(t *testing.T) {
+	cfg := config.Default()
+	cfg.Exists = true
+	svc := Services{
+		Catalog: &fakeCatalog{},
+		Save:    func(*config.Config) error { return nil },
+		Rebuild: func(context.Context, *config.Config) (Services, error) {
+			return Services{Catalog: &fakeCatalog{}}, nil
+		},
+	}
+	a := NewApp(cfg, true).WithServices(context.Background(), svc)
+	a.results.request = 5
+	a = pressApp(t, a, "f5", "ctrl+s")
+	if a.results.request != 6 {
+		t.Fatalf("a rebuild left the request id at %d; late messages still match", a.results.request)
+	}
+	a = pumpApp(t, a, discoveryMsg{request: 5, done: true,
+		discovery: catalog.Discovery{Entries: []catalog.Entry{entry("old", "Ghost of the cancelled search")}}})
+	if len(a.results.entries) != 0 {
+		t.Fatalf("a pre-rebuild discovery message added %d entries", len(a.results.entries))
 	}
 }
 

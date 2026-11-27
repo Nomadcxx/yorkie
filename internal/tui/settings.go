@@ -214,6 +214,22 @@ func (s settingsModel) captureKey(msg tea.KeyPressMsg, key string) (settingsMode
 	return s, nil
 }
 
+// detached clears what the model owns when an F-key leaves the screen: an
+// open editor commits its buffer to the draft, a capture disarms and a
+// prompt cancels unanswered.
+func (s settingsModel) detached() settingsModel {
+	if e := s.editing; e != nil {
+		if e.deferred && (!e.fresh || e.buf != "") {
+			_ = e.f.store(s.draft, e.ix, e.buf)
+		}
+		s.editing = nil
+	}
+	s.capture = nil
+	s.confirming, s.confirmText, s.deleteIdx = confirmNone, "", 0
+	s.err = ""
+	return s
+}
+
 // editKey handles presses while a field editor is open.
 func (s settingsModel) editKey(msg tea.KeyPressMsg, key string) (settingsModel, tea.Cmd) {
 	e := s.editing
@@ -325,7 +341,7 @@ func (s settingsModel) navKey(msg tea.KeyPressMsg, key string, svc Services) (se
 			s.section, s.field, s.err = max(s.section-1, 0), 0, ""
 		case "down":
 			s.section, s.field, s.err = min(s.section+1, len(settingsSections)-1), 0, ""
-		case "enter", "space", "tab":
+		case "enter", "space", "tab", "shift+tab":
 			s.listFocus = false
 		case "ctrl+s":
 			return s.save(svc)
@@ -337,7 +353,7 @@ func (s settingsModel) navKey(msg tea.KeyPressMsg, key string, svc Services) (se
 		s.field = max(s.field-1, 0)
 	case "down":
 		s.field = min(s.field+1, len(rows)-1)
-	case "tab":
+	case "tab", "shift+tab":
 		s.listFocus = true
 	case "left", "right":
 		if cur.f != nil && cur.f.kind == fieldChoice {
