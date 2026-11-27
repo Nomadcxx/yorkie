@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Nomadcxx/yorkie/internal/catalog"
+	"github.com/Nomadcxx/yorkie/internal/config"
 	terminal "github.com/charmbracelet/x/ansi"
 )
 
@@ -320,7 +321,11 @@ func TestIndexerSources(t *testing.T) {
 		}
 	}
 	a := h.app()
-	a.config.AltHUBURL = "https://api.althub.co.za"
+	a.config.Indexers = []config.Indexer{
+		{Name: "althub", Label: "altHUB", URL: "https://api.althub.co.za", Categories: []int{3030}, Colour: "185"},
+		{Name: "nzbgeek", Label: "NZBgeek", Categories: []int{3030}, Colour: "211"},
+		{Name: "dognzb", Label: "DOGnzb", Categories: []int{3030}, Colour: "149"},
+	}
 	h.model = a
 	h.press("f4")
 	if view := h.view(); !strings.Contains(view, "altHUB") || !strings.Contains(view, "NZBgeek") || !strings.Contains(view, "DOGnzb") || !strings.Contains(view, "Indexers") {

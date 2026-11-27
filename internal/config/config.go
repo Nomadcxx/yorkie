@@ -4,12 +4,12 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/BurntSushi/toml"
 )
 
 type CoverProtocol string
@@ -24,17 +24,21 @@ type Config struct {
 	AbookURL, AbookUsername, AbookPassword                           string
 	BayURL, BayUsername, BayPassword                                 string
 	QBittorrentURL, QBittorrentUsername, QBittorrentPassword         string
-	QBittorrentCategory                                              string
+	QBittorrentCategory, QBittorrentPathRoot                         string
 	SABnzbdURL, SABnzbdAPIKey, SABnzbdUsername, SABnzbdPassword      string
-	SABnzbdCategory                                                  string
-	AltHUBURL, AltHUBAPIKey, NZBgeekURL, NZBgeekAPIKey               string
-	DOGnzbURL, DOGnzbAPIKey                                          string
+	SABnzbdCategory, SABnzbdPathRoot                                 string
 	AudiobookshelfURL, AudiobookshelfAPIKey, AudiobookshelfLibraryID string
-	QBittorrentPathRoot, SABnzbdPathRoot, AudiobookshelfPathRoot     string
+	AudiobookshelfPathRoot                                           string
 	CoverProtocol                                                    CoverProtocol
-	EnvFile, DatabasePath, CoverCache                                string
+	Indexers                                                         []Indexer
+	Theme                                                            Theme
+	Keys                                                             Keys
+	Path, DatabasePath, CoverCache                                   string
+	Exists                                                           bool
 }
 
+// keys are the environment variables that still override the file, for Docker
+// and scripts. The indexer ones only override an indexer of that name.
 var keys = []string{
 	"ABOOKLINK_URL", "ABOOKLINK_USERNAME", "ABOOKLINK_PASSWORD",
 	"AUDIOBOOKBAY_URL", "AUDIOBOOKBAY_USERNAME", "AUDIOBOOKBAY_PASSWORD",
@@ -46,31 +50,52 @@ var keys = []string{
 	"YORKIE_COVER_PROTOCOL",
 }
 
-func Load(path string) (*Config, error) {
-	explicit := path != ""
-	if !explicit {
-		dir, err := os.UserConfigDir()
+// DefaultPath is config.toml in the user's configuration directory. XDG wins
+// over the platform's own so the file sits in one place on every system.
+func DefaultPath() (string, error) {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(dir) {
+		home, err := os.UserHomeDir()
 		if err != nil {
-			return nil, errors.New("cannot determine the user configuration directory; specify --env-file")
+			return "", errors.New("cannot determine the user configuration directory; specify --env-file")
 		}
-		path = filepath.Join(dir, "yorkie", ".env")
+		dir = filepath.Join(home, ".config")
 	}
-	data, err := os.ReadFile(path)
+	return filepath.Join(dir, "yorkie", "config.toml"), nil
+}
+
+// Load reads config.toml, applies the environment overrides and validates the
+// result. An empty path uses DefaultPath; a missing default file gives Default
+// with Exists false.
+func Load(p string) (*Config, error) {
+	explicit := p != ""
+	if !explicit {
+		var err error
+		if p, err = DefaultPath(); err != nil {
+			return nil, err
+		}
+	}
+	var file fileConfig
+	data, err := os.ReadFile(p)
+	found := err == nil
 	if err != nil && (explicit || !errors.Is(err, os.ErrNotExist)) {
 		return nil, fmt.Errorf("read configuration: %w", err)
 	}
-	values, err := parseEnv(string(data))
-	if err != nil {
-		return nil, err
-	}
-	for _, key := range keys {
-		if value, ok := os.LookupEnv(key); ok {
-			values[key] = value
+	if found {
+		md, err := toml.Decode(string(data), &file)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", p, err)
+		}
+		if unknown := md.Undecoded(); len(unknown) > 0 {
+			return nil, fmt.Errorf("%s: unknown key %s; Yorkie keeps the previous file in %s.bak", p, unknown[0], p)
 		}
 	}
-	cfg, err := decode(values)
-	if err != nil {
-		return nil, err
+	cfg := Default()
+	merge(cfg, &file)
+	applyEnv(cfg)
+	cfg.normalise()
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
 	}
 	dataDir := os.Getenv("XDG_DATA_HOME")
 	if !filepath.IsAbs(dataDir) {
@@ -84,10 +109,130 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, errors.New("cannot determine the user cache directory")
 	}
-	cfg.EnvFile = path
+	cfg.Path = p
+	cfg.Exists = found
 	cfg.DatabasePath = filepath.Join(dataDir, "yorkie", "yorkie.db")
 	cfg.CoverCache = filepath.Join(cacheDir, "yorkie", "covers")
 	return cfg, nil
+}
+
+// merge copies the file over the defaults. Empty strings leave a default in
+// place; service fields have no default and are taken as given.
+func merge(cfg *Config, f *fileConfig) {
+	cfg.AbookURL, cfg.AbookUsername, cfg.AbookPassword = f.Sources.Abooklink.URL, f.Sources.Abooklink.Username, f.Sources.Abooklink.Password
+	cfg.BayURL, cfg.BayUsername, cfg.BayPassword = f.Sources.Audiobookbay.URL, f.Sources.Audiobookbay.Username, f.Sources.Audiobookbay.Password
+	q, s := f.Downloaders.QBittorrent, f.Downloaders.SABnzbd
+	cfg.QBittorrentURL, cfg.QBittorrentUsername, cfg.QBittorrentPassword = q.URL, q.Username, q.Password
+	cfg.QBittorrentCategory, cfg.QBittorrentPathRoot = q.Category, q.PathRoot
+	cfg.SABnzbdURL, cfg.SABnzbdAPIKey, cfg.SABnzbdUsername, cfg.SABnzbdPassword = s.URL, s.APIKey, s.Username, s.Password
+	cfg.SABnzbdCategory, cfg.SABnzbdPathRoot = s.Category, s.PathRoot
+	abs := f.Library.Audiobookshelf
+	cfg.AudiobookshelfURL, cfg.AudiobookshelfAPIKey, cfg.AudiobookshelfLibraryID = abs.URL, abs.APIKey, abs.LibraryID
+	cfg.AudiobookshelfPathRoot = abs.PathRoot
+	if f.Display.Covers != "" {
+		cfg.CoverProtocol = CoverProtocol(f.Display.Covers)
+	}
+	if len(f.Indexers) > 0 {
+		cfg.Indexers = f.Indexers
+	}
+	colour := func(dst *Colour, src Colour) {
+		if src != "" {
+			*dst = src
+		}
+	}
+	for i := range cfg.Theme.List {
+		colour(&cfg.Theme.List[i], f.Theme.List[i])
+	}
+	for i := range cfg.Theme.Details {
+		colour(&cfg.Theme.Details[i], f.Theme.Details[i])
+	}
+	for _, pair := range []struct{ dst, src *Colour }{
+		{&cfg.Theme.Accent, &f.Theme.Accent}, {&cfg.Theme.Header, &f.Theme.Header}, {&cfg.Theme.Label, &f.Theme.Label},
+		{&cfg.Theme.Title, &f.Theme.Title}, {&cfg.Theme.Good, &f.Theme.Good}, {&cfg.Theme.Warn, &f.Theme.Warn}, {&cfg.Theme.Bad, &f.Theme.Bad},
+	} {
+		colour(pair.dst, *pair.src)
+	}
+	for name, src := range f.Theme.Sources {
+		cfg.Theme.Sources[name] = src
+	}
+	key := func(dst *string, src string) {
+		if src != "" {
+			*dst = src
+		}
+	}
+	fileKeys := f.Keys
+	key(&cfg.Keys.Search, fileKeys.Search)
+	key(&cfg.Keys.Download, fileKeys.Download)
+	key(&cfg.Keys.OpenSource, fileKeys.OpenSource)
+	key(&cfg.Keys.OpenCover, fileKeys.OpenCover)
+	key(&cfg.Keys.Refresh, fileKeys.Refresh)
+	key(&cfg.Keys.Pause, fileKeys.Pause)
+	key(&cfg.Keys.Resume, fileKeys.Resume)
+	key(&cfg.Keys.FilterBackend, fileKeys.FilterBackend)
+	key(&cfg.Keys.FilterState, fileKeys.FilterState)
+	key(&cfg.Keys.Quit, fileKeys.Quit)
+}
+
+// applyEnv lets today's variable names still override the file for the fixed
+// services. An indexer variable only touches an indexer of that name.
+func applyEnv(cfg *Config) {
+	env := []struct {
+		name string
+		dst  *string
+	}{
+		{"ABOOKLINK_URL", &cfg.AbookURL}, {"ABOOKLINK_USERNAME", &cfg.AbookUsername}, {"ABOOKLINK_PASSWORD", &cfg.AbookPassword},
+		{"AUDIOBOOKBAY_URL", &cfg.BayURL}, {"AUDIOBOOKBAY_USERNAME", &cfg.BayUsername}, {"AUDIOBOOKBAY_PASSWORD", &cfg.BayPassword},
+		{"QBITTORRENT_URL", &cfg.QBittorrentURL}, {"QBITTORRENT_USERNAME", &cfg.QBittorrentUsername},
+		{"QBITTORRENT_PASSWORD", &cfg.QBittorrentPassword}, {"QBITTORRENT_CATEGORY", &cfg.QBittorrentCategory},
+		{"QBITTORRENT_PATH_ROOT", &cfg.QBittorrentPathRoot},
+		{"SABNZBD_URL", &cfg.SABnzbdURL}, {"SABNZBD_API_KEY", &cfg.SABnzbdAPIKey}, {"SABNZBD_USERNAME", &cfg.SABnzbdUsername},
+		{"SABNZBD_PASSWORD", &cfg.SABnzbdPassword}, {"SABNZBD_CATEGORY", &cfg.SABnzbdCategory}, {"SABNZBD_PATH_ROOT", &cfg.SABnzbdPathRoot},
+		{"AUDIOBOOKSHELF_URL", &cfg.AudiobookshelfURL}, {"AUDIOBOOKSHELF_API_KEY", &cfg.AudiobookshelfAPIKey},
+		{"AUDIOBOOKSHELF_LIBRARY_ID", &cfg.AudiobookshelfLibraryID}, {"AUDIOBOOKSHELF_PATH_ROOT", &cfg.AudiobookshelfPathRoot},
+	}
+	for _, e := range env {
+		if value, ok := os.LookupEnv(e.name); ok {
+			*e.dst = value
+		}
+	}
+	if value, ok := os.LookupEnv("YORKIE_COVER_PROTOCOL"); ok {
+		cfg.CoverProtocol = CoverProtocol(value)
+	}
+	for _, preset := range indexerEnv {
+		for i := range cfg.Indexers {
+			if cfg.Indexers[i].Name != preset.name {
+				continue
+			}
+			if value, ok := os.LookupEnv(preset.urlKey); ok {
+				cfg.Indexers[i].URL = value
+			}
+			if value, ok := os.LookupEnv(preset.keyKey); ok {
+				cfg.Indexers[i].APIKey = value
+			}
+		}
+	}
+}
+
+// normalise fills in the values an empty field defaults to.
+func (c *Config) normalise() {
+	if c.QBittorrentCategory == "" {
+		c.QBittorrentCategory = "AUDIOBOOK"
+	}
+	if c.SABnzbdCategory == "" {
+		c.SABnzbdCategory = "audio"
+	}
+	if c.CoverProtocol == "" {
+		c.CoverProtocol = CoverAuto
+	}
+	for i := range c.Indexers {
+		ix := &c.Indexers[i]
+		if ix.Label == "" {
+			ix.Label = ix.Name
+		}
+		if len(ix.Categories) == 0 {
+			ix.Categories = slices.Clone(defaultCategories)
+		}
+	}
 }
 
 func parseEnv(data string) (map[string]string, error) {
@@ -117,69 +262,55 @@ func parseEnv(data string) (map[string]string, error) {
 	return values, nil
 }
 
+// decode maps a parsed .env onto a fresh Default; the rules are Validate's.
+// Task 5 keeps this for migrating old files, which carry no indexer entries
+// beyond the three preset ones.
 func decode(v map[string]string) (*Config, error) {
-	for _, key := range []string{"ABOOKLINK_URL", "AUDIOBOOKBAY_URL", "QBITTORRENT_URL", "SABNZBD_URL", "AUDIOBOOKSHELF_URL", "ALTHUB_URL", "NZBGEEK_URL", "DOGNZB_URL"} {
-		if v[key] == "" {
+	cfg := Default()
+	cfg.AbookURL, cfg.AbookUsername, cfg.AbookPassword = v["ABOOKLINK_URL"], v["ABOOKLINK_USERNAME"], v["ABOOKLINK_PASSWORD"]
+	cfg.BayURL, cfg.BayUsername, cfg.BayPassword = v["AUDIOBOOKBAY_URL"], v["AUDIOBOOKBAY_USERNAME"], v["AUDIOBOOKBAY_PASSWORD"]
+	cfg.QBittorrentURL, cfg.QBittorrentUsername, cfg.QBittorrentPassword = v["QBITTORRENT_URL"], v["QBITTORRENT_USERNAME"], v["QBITTORRENT_PASSWORD"]
+	cfg.SABnzbdURL, cfg.SABnzbdAPIKey, cfg.SABnzbdUsername, cfg.SABnzbdPassword = v["SABNZBD_URL"], v["SABNZBD_API_KEY"], v["SABNZBD_USERNAME"], v["SABNZBD_PASSWORD"]
+	cfg.AudiobookshelfURL, cfg.AudiobookshelfAPIKey, cfg.AudiobookshelfLibraryID = v["AUDIOBOOKSHELF_URL"], v["AUDIOBOOKSHELF_API_KEY"], v["AUDIOBOOKSHELF_LIBRARY_ID"]
+	if category := v["QBITTORRENT_CATEGORY"]; category != "" {
+		cfg.QBittorrentCategory = category
+	}
+	if category := v["SABNZBD_CATEGORY"]; category != "" {
+		cfg.SABnzbdCategory = category
+	}
+	cfg.QBittorrentPathRoot, cfg.SABnzbdPathRoot, cfg.AudiobookshelfPathRoot = v["QBITTORRENT_PATH_ROOT"], v["SABNZBD_PATH_ROOT"], v["AUDIOBOOKSHELF_PATH_ROOT"]
+	if protocol := CoverProtocol(v["YORKIE_COVER_PROTOCOL"]); protocol != "" {
+		cfg.CoverProtocol = protocol
+	}
+	for _, preset := range indexerEnv {
+		if v[preset.urlKey] == "" && v[preset.keyKey] == "" {
 			continue
 		}
-		u, err := url.Parse(v[key])
-		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") ||
-			u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(v[key], "#") {
-			return nil, fmt.Errorf("%s must be an absolute HTTP(S) endpoint without credentials, query, or fragment", key)
-		}
+		cfg.Indexers = append(cfg.Indexers, Indexer{
+			Name: preset.name, Label: preset.label, URL: v[preset.urlKey], APIKey: v[preset.keyKey],
+			Categories: slices.Clone(defaultCategories), Colour: preset.colour,
+		})
 	}
-	for _, service := range []string{"ABOOKLINK", "AUDIOBOOKBAY", "QBITTORRENT", "SABNZBD"} {
-		if (v[service+"_USERNAME"] == "") != (v[service+"_PASSWORD"] == "") {
-			return nil, fmt.Errorf("%s requires both username and password when using credentials", service)
-		}
-	}
-	for _, service := range []string{"AUDIOBOOKSHELF", "ALTHUB", "NZBGEEK", "DOGNZB"} {
-		if (v[service+"_URL"] == "") != (v[service+"_API_KEY"] == "") {
-			return nil, fmt.Errorf("%s_URL and %s_API_KEY must be set together", service, service)
-		}
-	}
-	for _, key := range []string{"QBITTORRENT_PATH_ROOT", "SABNZBD_PATH_ROOT", "AUDIOBOOKSHELF_PATH_ROOT"} {
-		if value := v[key]; value != "" && (!path.IsAbs(value) || strings.ContainsRune(value, 0)) {
-			return nil, fmt.Errorf("%s must be an absolute server-side path", key)
-		}
-	}
-	if (v["QBITTORRENT_PATH_ROOT"] != "" || v["SABNZBD_PATH_ROOT"] != "") && v["AUDIOBOOKSHELF_PATH_ROOT"] == "" {
-		return nil, errors.New("path translation requires AUDIOBOOKSHELF_PATH_ROOT")
-	}
-	protocol := CoverProtocol(v["YORKIE_COVER_PROTOCOL"])
-	switch protocol {
-	case "":
-		protocol = CoverAuto
-	case CoverAuto, CoverKitty, CoverNone:
-	default:
-		return nil, errors.New("YORKIE_COVER_PROTOCOL must be auto, kitty, or none")
-	}
-
-	cfg := &Config{
-		AbookURL: v["ABOOKLINK_URL"], AbookUsername: v["ABOOKLINK_USERNAME"], AbookPassword: v["ABOOKLINK_PASSWORD"],
-		BayURL: v["AUDIOBOOKBAY_URL"], BayUsername: v["AUDIOBOOKBAY_USERNAME"], BayPassword: v["AUDIOBOOKBAY_PASSWORD"],
-		QBittorrentURL: v["QBITTORRENT_URL"], QBittorrentUsername: v["QBITTORRENT_USERNAME"], QBittorrentPassword: v["QBITTORRENT_PASSWORD"],
-		QBittorrentCategory: v["QBITTORRENT_CATEGORY"],
-		SABnzbdURL:          v["SABNZBD_URL"], SABnzbdAPIKey: v["SABNZBD_API_KEY"],
-		SABnzbdUsername: v["SABNZBD_USERNAME"], SABnzbdPassword: v["SABNZBD_PASSWORD"],
-		SABnzbdCategory: v["SABNZBD_CATEGORY"], CoverProtocol: protocol,
-		AudiobookshelfURL: v["AUDIOBOOKSHELF_URL"], AudiobookshelfAPIKey: v["AUDIOBOOKSHELF_API_KEY"],
-		AudiobookshelfLibraryID: v["AUDIOBOOKSHELF_LIBRARY_ID"], AudiobookshelfPathRoot: v["AUDIOBOOKSHELF_PATH_ROOT"],
-		QBittorrentPathRoot: v["QBITTORRENT_PATH_ROOT"], SABnzbdPathRoot: v["SABNZBD_PATH_ROOT"],
-		AltHUBURL: v["ALTHUB_URL"], AltHUBAPIKey: v["ALTHUB_API_KEY"], NZBgeekURL: v["NZBGEEK_URL"], NZBgeekAPIKey: v["NZBGEEK_API_KEY"],
-		DOGnzbURL: v["DOGNZB_URL"], DOGnzbAPIKey: v["DOGNZB_API_KEY"],
-	}
-	if cfg.QBittorrentCategory == "" {
-		cfg.QBittorrentCategory = "AUDIOBOOK"
-	}
-	if cfg.SABnzbdCategory == "" {
-		cfg.SABnzbdCategory = "audio"
+	if err := cfg.Validate(); err != nil {
+		return nil, err
 	}
 	return cfg, nil
 }
 
 func (c *Config) Redacted() string {
-	return fmt.Sprintf("abook.link configured=%t\nAudioBookBay configured=%t\naltHUB configured=%t\nNZBgeek configured=%t\nDOGnzb configured=%t\nqBittorrent configured=%t category=%+q\nSABnzbd configured=%t category=%+q\nAudiobookshelf configured=%t\nCover protocol=%s",
-		c.AbookURL != "", c.BayURL != "", c.AltHUBURL != "", c.NZBgeekURL != "", c.DOGnzbURL != "", c.QBittorrentURL != "", c.QBittorrentCategory,
-		c.SABnzbdURL != "", c.SABnzbdCategory, c.AudiobookshelfURL != "", c.CoverProtocol)
+	lines := []string{
+		fmt.Sprintf("abook.link configured=%t", c.AbookURL != ""),
+		fmt.Sprintf("AudioBookBay configured=%t", c.BayURL != ""),
+	}
+	for _, ix := range c.Indexers {
+		if ix.URL != "" {
+			lines = append(lines, fmt.Sprintf("%s configured=true", ix.Label))
+		}
+	}
+	return strings.Join(append(lines,
+		fmt.Sprintf("qBittorrent configured=%t category=%+q", c.QBittorrentURL != "", c.QBittorrentCategory),
+		fmt.Sprintf("SABnzbd configured=%t category=%+q", c.SABnzbdURL != "", c.SABnzbdCategory),
+		fmt.Sprintf("Audiobookshelf configured=%t", c.AudiobookshelfURL != ""),
+		fmt.Sprintf("Cover protocol=%s", c.CoverProtocol),
+	), "\n")
 }

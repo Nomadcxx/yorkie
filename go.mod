@@ -4,6 +4,7 @@ go 1.26.10
 
 require (
 	charm.land/bubbletea/v2 v2.2.0
+	github.com/BurntSushi/toml v1.5.0
 	github.com/PuerkitoBio/goquery v1.12.0
 	github.com/anacrolix/torrent v1.61.0
 	github.com/charmbracelet/x/ansi v0.12.0

@@ -53,13 +53,11 @@ func services(ctx context.Context, cfg *config.Config) (cli.Services, error) {
 		}
 		sources = append(sources, abook)
 	}
-	for _, indexer := range []struct{ name, url, key string }{
-		{"althub", cfg.AltHUBURL, cfg.AltHUBAPIKey}, {"nzbgeek", cfg.NZBgeekURL, cfg.NZBgeekAPIKey}, {"dognzb", cfg.DOGnzbURL, cfg.DOGnzbAPIKey},
-	} {
-		if indexer.url == "" {
+	for _, ix := range cfg.Indexers {
+		if ix.URL == "" {
 			continue
 		}
-		provider, err := newznab.New(indexer.name, indexer.url, indexer.key)
+		provider, err := newznab.New(ix.Name, ix.URL, ix.APIKey)
 		if err != nil {
 			return svc, err
 		}

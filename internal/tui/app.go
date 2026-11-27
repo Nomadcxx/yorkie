@@ -555,19 +555,23 @@ func (m App) sourcesLines() []string {
 	if m.svc.Kitty {
 		covers = "inline (Kitty)"
 	}
-	return []string{
+	lines := []string{
 		st.accent("Sources"),
 		row("audiobookbay", c.BayURL != "", source("audiobookbay"), ""),
 		row("abooklink", c.AbookURL != "", source("abooklink"), ""),
-		st.accent("Indexers"),
-		row("althub", c.AltHUBURL != "", source("althub"), "search only"),
-		row("nzbgeek", c.NZBgeekURL != "", source("nzbgeek"), "search only"),
-		row("dognzb", c.DOGnzbURL != "", source("dognzb"), "search only"),
+	}
+	if len(c.Indexers) > 0 {
+		lines = append(lines, st.accent("Indexers"))
+		for _, ix := range c.Indexers {
+			lines = append(lines, row(ix.Name, ix.URL != "", source(ix.Name), "search only"))
+		}
+	}
+	return append(lines,
 		st.accent("Downloaders"),
 		row("qbittorrent", c.QBittorrentURL != "", backend("qbittorrent"), "category "+c.QBittorrentCategory),
 		row("sabnzbd", c.SABnzbdURL != "", backend("sabnzbd"), "category "+c.SABnzbdCategory),
 		st.accent("Library"),
 		row("Audiobookshelf", c.AudiobookshelfURL != "", library, ""),
-		st.accent("Covers") + "  " + covers + st.dim(fmt.Sprintf(" · protocol %s", c.CoverProtocol)),
-	}
+		st.accent("Covers")+"  "+covers+st.dim(fmt.Sprintf(" · protocol %s", c.CoverProtocol)),
+	)
 }
