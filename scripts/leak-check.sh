@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Check the git index for secrets before a push.
+# Check the git index for secrets before a push. Needs bash 4 or later.
 #
 # Every secret value (passwords, API keys, tokens, cookies, usernames, library
 # IDs) of six or more characters in .env and .env.* is searched for literally,
-# and key-shaped patterns are searched for too. Output names only files and
-# the key or pattern that matched, never a value. Paths listed in
-# scripts/leak-allow.txt (one per line) are exempt from the pattern search,
-# for test fixtures with fake keys. Exit status: 0 clean, 1 found something.
+# both as written and with surrounding quotes and whitespace removed, and
+# key-shaped patterns are searched for too. Output names only files and the
+# key or pattern that matched, never a value. Paths listed in
+# scripts/leak-allow.txt (one per line) are exempt from the hex pattern only,
+# for test fixtures holding info-hashes and GUIDs. Exit status: 0 clean,
+# 1 found something, 2 the search itself failed.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -15,20 +17,44 @@ trap 'rm -rf "$work"' EXIT
 chmod 700 "$work"
 found=0
 
+# check LABEL GREP-ARGS... runs git grep over the index and reports each
+# matching path under LABEL. A failed search stops the script.
+check() {
+	local label=$1 status=0 files
+	shift
+	files=$(git grep --cached -I -l "$@") || status=$?
+	case $status in
+	0)
+		while IFS= read -r file; do
+			echo "$label in $file"
+		done <<<"$files"
+		found=1
+		;;
+	1) ;;
+	*)
+		echo "leak check: git grep failed ($status)" >&2
+		exit 2
+		;;
+	esac
+}
+
 for env in .env .env.*; do
 	[[ -f $env ]] || continue
-	while IFS= read -r line; do
+	while IFS= read -r line || [[ -n $line ]]; do
+		line=${line%$'\r'}
 		[[ $line =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=(.*)$ ]] || continue
-		key=${BASH_REMATCH[2]} value=${BASH_REMATCH[3]}
+		key=${BASH_REMATCH[2]} raw=${BASH_REMATCH[3]}
 		[[ $key =~ (PASSWORD|API_KEY|TOKEN|SECRET|COOKIE|USERNAME|LIBRARY_ID) ]] || continue
-		((${#value} >= 6)) || continue
-		printf '%s' "$value" >"$work/value"
-		if files=$(git grep -F -l -f "$work/value" -- . 2>/dev/null); then
-			while IFS= read -r file; do
-				echo "value of $key ($env) appears in $file"
-			done <<<"$files"
-			found=1
+		value=$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' <<<"$raw")
+		if [[ $value =~ ^\"(.*)\"$ || $value =~ ^\'(.*)\'$ ]]; then
+			value=${BASH_REMATCH[1]}
 		fi
+		: >"$work/values"
+		for candidate in "$raw" "$value"; do
+			((${#candidate} >= 6)) && printf '%s\n' "$candidate" >>"$work/values"
+		done
+		[[ -s $work/values ]] || continue
+		check "value of $key ($env) appears" -F -f "$work/values" -- .
 	done <"$env"
 done
 
@@ -38,19 +64,15 @@ if [[ -f scripts/leak-allow.txt ]]; then
 		[[ -n $path && $path != \#* ]] && allow+=(":(exclude)$path")
 	done <scripts/leak-allow.txt
 fi
+self=':(exclude)scripts/leak-check.sh'
+check "pattern hex-32 matches" -E '[0-9a-f]{32}' -- . "$self" "${allow[@]}"
 declare -A patterns=(
-	[hex-32]='[0-9a-f]{32}'
 	[api-key-assignment]='api[_-]?key[[:space:]]*[=:][[:space:]]*["'"'"']?[A-Za-z0-9]{16,}'
 	[session-cookie]='PHPSESSID=[A-Za-z0-9]{8,}'
 	[private-key]='BEGIN [A-Z ]*PRIVATE KEY'
 )
 for name in "${!patterns[@]}"; do
-	if files=$(git grep -I -l -E "${patterns[$name]}" -- . ':(exclude)scripts/leak-check.sh' "${allow[@]}" 2>/dev/null); then
-		while IFS= read -r file; do
-			echo "pattern $name matches in $file"
-		done <<<"$files"
-		found=1
-	fi
+	check "pattern $name matches" -E "${patterns[$name]}" -- . "$self"
 done
 
 if ((found)); then
