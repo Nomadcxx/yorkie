@@ -19,6 +19,18 @@ import (
 // Process environment variables override the file, as they do for Load.
 // Errors name the path and the variables involved, never a value.
 func LoadEnv(p string) (*Config, error) {
+	return readEnvFile(p, true)
+}
+
+// loadEnvFile reads the .env file at path without consulting the process
+// environment, so a migration stores the file's own values: exported
+// variables must not leak into a config.toml, and set-but-empty ones must
+// not blank what the file says.
+func loadEnvFile(p string) (*Config, error) {
+	return readEnvFile(p, false)
+}
+
+func readEnvFile(p string, withEnvironment bool) (*Config, error) {
 	data, err := os.ReadFile(p)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", p, err)
@@ -27,9 +39,11 @@ func LoadEnv(p string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
-	for _, key := range keys {
-		if value, ok := os.LookupEnv(key); ok {
-			values[key] = value
+	if withEnvironment {
+		for _, key := range keys {
+			if value, ok := os.LookupEnv(key); ok {
+				values[key] = value
+			}
 		}
 	}
 	cfg, err := decode(values)
@@ -45,16 +59,17 @@ func LoadEnv(p string) (*Config, error) {
 // Migrate reads the .env file at envPath, writes it as config.toml at
 // configPath through Save, and renames the source to
 // <envPath>.migrated-<YYYYMMDDHHMMSS> at mode 600, so nothing is lost when
-// the conversion comes out differently than the file looked. An existing
-// configPath is refused: Migrate never replaces a configuration by surprise.
-// The returned Config is the one loaded back from configPath.
+// the conversion comes out differently than the file looked. Only the file
+// is converted: process environment variables never enter the new config.
+// An existing configPath is refused: Migrate never replaces a configuration
+// by surprise. The returned Config is the one loaded back from configPath.
 func Migrate(envPath, configPath string) (*Config, error) {
 	if _, err := os.Stat(configPath); err == nil {
 		return nil, fmt.Errorf("%s: config.toml already exists", configPath)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("%s: inspect configuration: %w", configPath, err)
 	}
-	cfg, err := LoadEnv(envPath)
+	cfg, err := loadEnvFile(envPath)
 	if err != nil {
 		return nil, err
 	}

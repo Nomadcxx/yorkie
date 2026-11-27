@@ -104,6 +104,52 @@ func TestMigrateKeepsSourceNames(t *testing.T) {
 	}
 }
 
+func TestMigrateIgnoresEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	testEnv(t, dir)
+	envPath := filepath.Join(dir, ".env")
+	body := "SABNZBD_URL=http://localhost:9999\nSABNZBD_API_KEY=file-secret\nQBITTORRENT_URL=http://localhost:8085\n"
+	if err := os.WriteFile(envPath, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SABNZBD_API_KEY", "exported-other")
+	t.Setenv("QBITTORRENT_URL", "")
+
+	// The explicit --env-file load still lets the environment override.
+	fromEnv, err := LoadEnv(envPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fromEnv.SABnzbdAPIKey != "exported-other" || fromEnv.QBittorrentURL != "" {
+		t.Error("LoadEnv no longer applies the environment overrides")
+	}
+
+	cfg, err := Migrate(envPath, filepath.Join(dir, "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "config.toml")
+	if !cfg.Exists || cfg.Path != target {
+		t.Error("Migrate did not return the configuration as loaded from config.toml")
+	}
+	written, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(written), "exported-other") {
+		t.Error("config.toml holds a value from the environment")
+	}
+	// What the file loads as, once the environment stops overriding it.
+	clearEnv(t)
+	stored, err := Load(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.SABnzbdAPIKey != "file-secret" || stored.QBittorrentURL != "http://localhost:8085" {
+		t.Error("config.toml did not keep the file's values")
+	}
+}
+
 func TestMigrateRefusesExistingConfig(t *testing.T) {
 	dir := t.TempDir()
 	testEnv(t, dir)
