@@ -1,0 +1,446 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	terminal "github.com/charmbracelet/x/ansi"
+
+	"github.com/Nomadcxx/yorkie/internal/install"
+)
+
+// recorder collects the fake step names in the order the model calls them.
+type recorder struct{ calls []string }
+
+func (r *recorder) add(name string) { r.calls = append(r.calls, name) }
+
+// happySteps is a fake steps set that succeeds at everything and writes no
+// files. The platform's home is home, so the default prefix is deterministic.
+func happySteps(r *recorder, home string) steps {
+	return steps{
+		detect: func(getenv func(string) string, goos, goarch string) install.Platform {
+			r.add("detect")
+			return install.Platform{OS: "linux", Arch: "arm64", Shell: "zsh", Home: home}
+		},
+		findExisting: func(lookPath func(string) (string, error), run func(string, ...string) ([]byte, error)) (install.Existing, bool) {
+			r.add("find-existing")
+			return install.Existing{}, false
+		},
+		build: func(ctx context.Context, repo, out, version string) error {
+			r.add("build")
+			return nil
+		},
+		installBinary: func(src, dest string) error {
+			r.add("install-binary")
+			return nil
+		},
+		createDirs: func(config, data, cache string) error {
+			r.add("create-dirs")
+			return nil
+		},
+		uninstall: func(binary string, removeConfig, removeData, removeCache bool, config, data, cache string) error {
+			r.add("uninstall")
+			return nil
+		},
+		run: func(name string, args ...string) ([]byte, error) {
+			r.add("run")
+			return []byte("yorkie 1.4.0\n"), nil
+		},
+		lookup: func(name string) (string, error) {
+			r.add("lookup")
+			if name == "xdg-open" {
+				return "/usr/bin/xdg-open", nil
+			}
+			return "", errors.New("not found")
+		},
+		stat: os.Stat,
+	}
+}
+
+// testDirs are the three installer folders under a fresh temporary home.
+func testDirs(t *testing.T) (dirs, string) {
+	t.Helper()
+	home := t.TempDir()
+	return dirs{
+		config: filepath.Join(home, ".config", "yorkie"),
+		data:   filepath.Join(home, ".local", "share", "yorkie"),
+		cache:  filepath.Join(home, ".cache", "yorkie"),
+	}, home
+}
+
+// press builds a key message the way the TUI tests do: a special name or a
+// single printable character.
+func press(name string) tea.KeyPressMsg {
+	switch name {
+	case "enter":
+		return tea.KeyPressMsg{Code: tea.KeyEnter}
+	case "esc":
+		return tea.KeyPressMsg{Code: tea.KeyEscape}
+	case "up":
+		return tea.KeyPressMsg{Code: tea.KeyUp}
+	case "down":
+		return tea.KeyPressMsg{Code: tea.KeyDown}
+	case "backspace":
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
+	case "ctrl+c":
+		return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+	}
+	r := []rune(name)[0]
+	return tea.KeyPressMsg{Code: r, Text: name}
+}
+
+// send applies msg and runs the commands the model returns, stopping at the
+// first tick or quit command so tests never sleep on the animation clock.
+func send(t *testing.T, m *installer, msg tea.Msg) tea.Cmd {
+	t.Helper()
+	_, cmd := m.Update(msg)
+	return sendCmd(t, m, cmd)
+}
+
+// sendCmd drains a command the model already returned.
+func sendCmd(t *testing.T, m *installer, cmd tea.Cmd) tea.Cmd {
+	t.Helper()
+	for cmd != nil {
+		next := cmd()
+		if _, ok := next.(tickMsg); ok {
+			return cmd
+		}
+		if _, ok := next.(tea.QuitMsg); ok {
+			return cmd
+		}
+		_, cmd = m.Update(next)
+	}
+	return nil
+}
+
+// startModel probes the system (synchronously, through the fakes) and sizes
+// the window, leaving the model on the welcome menu.
+func startModel(t *testing.T, m *installer) {
+	t.Helper()
+	cmd := m.Init()
+	if cmd == nil {
+		t.Fatal("Init must return the welcome probe command")
+	}
+	msg := cmd()
+	if _, ok := msg.(probeMsg); !ok {
+		t.Fatalf("the welcome probe returns %T, want probeMsg", msg)
+	}
+	send(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	send(t, m, msg)
+}
+
+// plain is the current view with every escape sequence removed.
+func plain(m *installer) []string {
+	lines := strings.Split(m.View().Content, "\n")
+	for i, l := range lines {
+		lines[i] = terminal.Strip(l)
+	}
+	return lines
+}
+
+// startInstall drives welcome and the prefix screen into the task list.
+func startInstall(t *testing.T, m *installer) {
+	t.Helper()
+	send(t, m, press("enter")) // Install
+	send(t, m, press("enter")) // keep the default prefix
+}
+
+func TestWelcomeOffersUpdateOnlyWhenInstalled(t *testing.T) {
+	d, home := testDirs(t)
+	r := &recorder{}
+	s := happySteps(r, home)
+	s.findExisting = func(func(string) (string, error), func(string, ...string) ([]byte, error)) (install.Existing, bool) {
+		r.add("find-existing")
+		return install.Existing{Path: "/usr/bin/yorkie", Version: "1.2.3"}, true
+	}
+	m := newInstaller(s, options{from: filepath.Join(home, "bundle"), dirs: d, version: "1.4.0", noColor: true})
+	startModel(t, m)
+	view := strings.Join(plain(m), "\n")
+	if !strings.Contains(view, "Update (installed 1.2.3, bundled 1.4.0)") {
+		t.Errorf("menu without the Update item:\n%s", view)
+	}
+
+	r2 := &recorder{}
+	m2 := newInstaller(happySteps(r2, home), options{from: filepath.Join(home, "bundle"), dirs: d, version: "1.4.0", noColor: true})
+	startModel(t, m2)
+	view = strings.Join(plain(m2), "\n")
+	if strings.Contains(view, "Update") {
+		t.Errorf("menu offers Update without an installed Yorkie:\n%s", view)
+	}
+}
+
+func TestInstallRunsTasksInOrder(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	d, home := testDirs(t)
+	if err := os.MkdirAll(d.config, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d.config, ".env"), []byte("PLACEHOLDER=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &recorder{}
+	m := newInstaller(happySteps(r, home), options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m)
+	r.calls = nil
+	startInstall(t, m)
+
+	want := []string{"detect", "find-existing", "build", "install-binary", "create-dirs", "run", "lookup"}
+	if !slices.Equal(r.calls, want) {
+		t.Errorf("task calls %v, want %v", r.calls, want)
+	}
+	view := strings.Join(plain(m), "\n")
+	// The eight steps render in the brief's order.
+	pos := -1
+	for _, name := range taskNames {
+		i := strings.Index(view, name)
+		if i < 0 {
+			t.Fatalf("task %q missing from:\n%s", name, view)
+		}
+		if i <= pos {
+			t.Fatalf("task %q out of order in:\n%s", name, view)
+		}
+		pos = i
+	}
+	dest := filepath.Join(home, ".local", "bin", "yorkie")
+	if !strings.Contains(view, "Yorkie is installed at") || !strings.Contains(view, dest) {
+		t.Errorf("no finish line with the full path in:\n%s", view)
+	}
+	// Answering n to setup quits with status 0.
+	cmd := send(t, m, press("n"))
+	if cmd == nil {
+		t.Fatal("n on the finish screen must quit")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Error("n on the finish screen must quit")
+	}
+	if m.ExitCode() != 0 {
+		t.Errorf("ExitCode() = %d, want 0", m.ExitCode())
+	}
+}
+
+func TestFailedTaskStopsAndShowsLog(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	d, home := testDirs(t)
+	r := &recorder{}
+	s := happySteps(r, home)
+	s.installBinary = func(src, dest string) error {
+		r.add("install-binary")
+		return errors.New("replace " + dest + ": permission denied")
+	}
+	m := newInstaller(s, options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m)
+	r.calls = nil
+	startInstall(t, m)
+
+	view := strings.Join(plain(m), "\n")
+	if !strings.Contains(view, "✗ Install binary") {
+		t.Errorf("failed task not marked:\n%s", view)
+	}
+	if !strings.Contains(view, "permission denied") {
+		t.Errorf("error text missing:\n%s", view)
+	}
+	logPath := filepath.Join(d.cache, "install.log")
+	if !strings.Contains(view, logPath) {
+		t.Errorf("log path missing:\n%s", view)
+	}
+	for _, name := range taskNames[4:] {
+		if !strings.Contains(view, "· "+name) {
+			t.Errorf("task %q should still be pending:\n%s", name, view)
+		}
+	}
+	if slices.Contains(r.calls, "create-dirs") {
+		t.Errorf("tasks after the failure ran: %v", r.calls)
+	}
+	log, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("reading the log: %v", err)
+	}
+	if !strings.Contains(string(log), "Install binary: failed") || !strings.Contains(string(log), "Detect platform: done") {
+		t.Errorf("log holds no outcomes:\n%s", log)
+	}
+	cmd := send(t, m, press("q"))
+	if cmd == nil {
+		t.Fatal("q after a failure must quit")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Error("q after a failure must quit")
+	}
+	if m.ExitCode() != 1 {
+		t.Errorf("ExitCode() = %d, want 1", m.ExitCode())
+	}
+}
+
+func TestUninstallDefaultsKeepEverything(t *testing.T) {
+	d, home := testDirs(t)
+	binary := filepath.Join(home, ".local", "bin", "yorkie")
+	for _, dir := range []string{d.config, d.data, d.cache, filepath.Dir(binary)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(binary, []byte("binary\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{d.config, d.data, d.cache} {
+		if err := os.WriteFile(filepath.Join(dir, "keep"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &recorder{}
+	s := happySteps(r, home)
+	s.uninstall = func(string, bool, bool, bool, string, string, string) error {
+		r.add("uninstall")
+		return install.Uninstall(binary, false, false, false, d.config, d.data, d.cache)
+	}
+	m := newInstaller(s, options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m)
+	send(t, m, press("down")) // Uninstall is the second item without an existing install
+	send(t, m, press("enter"))
+	for range 3 {
+		send(t, m, press("enter")) // Enter answers n
+	}
+	if _, err := os.Stat(binary); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the binary survived: %v", err)
+	}
+	for _, dir := range []string{d.config, d.data, d.cache} {
+		if _, err := os.Stat(filepath.Join(dir, "keep")); err != nil {
+			t.Errorf("folder %s was removed: %v", dir, err)
+		}
+	}
+	view := strings.Join(plain(m), "\n")
+	if !strings.Contains(view, binary) {
+		t.Errorf("the removed binary is not shown:\n%s", view)
+	}
+	for _, dir := range []string{d.config, d.data, d.cache} {
+		if strings.Contains(view, dir) {
+			t.Errorf("a kept folder %s is reported as removed:\n%s", dir, view)
+		}
+	}
+	log, err := os.ReadFile(filepath.Join(d.cache, "install.log"))
+	if err != nil {
+		t.Fatalf("reading the log: %v", err)
+	}
+	if !strings.Contains(string(log), "Uninstall") {
+		t.Errorf("the uninstall is not logged:\n%s", log)
+	}
+}
+
+func TestFinishRunsSetup(t *testing.T) {
+	d, home := testDirs(t)
+	var argv0 string
+	var argv []string
+	r := &recorder{}
+	m := newInstaller(happySteps(r, home), options{
+		source: ".", dirs: d, version: "dev", noColor: true,
+		exec: func(path string, args, env []string) error {
+			argv0, argv = path, args
+			return errors.New("exec failed")
+		},
+	})
+	startModel(t, m)
+	startInstall(t, m)
+	send(t, m, press("y"))
+	want := filepath.Join(home, ".local", "bin", "yorkie")
+	if argv0 != want {
+		t.Errorf("exec target %q, want %q", argv0, want)
+	}
+	if !slices.Equal(argv, []string{"yorkie", "setup"}) {
+		t.Errorf("exec args %v, want [yorkie setup]", argv)
+	}
+	// When exec fails the screen stays and shows the error.
+	if !strings.Contains(strings.Join(plain(m), "\n"), "exec failed") {
+		t.Error("a failed exec must be shown")
+	}
+}
+
+func TestViewFitsAt80x24(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	d, home := testDirs(t)
+	fits := func(t *testing.T, m *installer, where string) {
+		t.Helper()
+		lines := plain(m)
+		if len(lines) > 24 {
+			t.Errorf("%s view has %d lines, want at most 24", where, len(lines))
+		}
+		for i, l := range lines {
+			if w := terminal.StringWidth(l); w > 80 {
+				t.Errorf("%s view line %d is %d cells wide: %q", where, i, w, l)
+			}
+		}
+	}
+
+	// Welcome with the Update item and a long bundled version probe.
+	r := &recorder{}
+	s := happySteps(r, home)
+	s.findExisting = func(func(string) (string, error), func(string, ...string) ([]byte, error)) (install.Existing, bool) {
+		r.add("find-existing")
+		return install.Existing{Path: "/usr/bin/yorkie", Version: "1.2.3"}, true
+	}
+	m := newInstaller(s, options{from: filepath.Join(home, "bundle"), dirs: d, version: "1.4.0", noColor: true})
+	startModel(t, m)
+	fits(t, m, "welcome")
+
+	// The prefix screen with edited text.
+	send(t, m, press("enter"))
+	for _, c := range "/a/very/long/prefix/used/by/the/installer/test" {
+		send(t, m, tea.KeyPressMsg{Code: c, Text: string(c)})
+	}
+	send(t, m, press("backspace"))
+	fits(t, m, "prefix")
+
+	// The task list while the first step is running.
+	r2 := &recorder{}
+	m2 := newInstaller(happySteps(r2, home), options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m2)
+	send(t, m2, press("enter")) // prefix
+	_, cmd := m2.Update(press("enter"))
+	fits(t, m2, "tasks running")
+	if !strings.Contains(strings.Join(plain(m2), "\n"), "Detect platform") {
+		t.Error("the running list must show the tasks")
+	}
+	sendCmd(t, m2, cmd)
+
+	// A failed task: a long error message wrapped, plus the log line.
+	r3 := &recorder{}
+	s3 := happySteps(r3, home)
+	s3.installBinary = func(src, dest string) error {
+		r3.add("install-binary")
+		return errors.New("replace " + filepath.Join(home, ".local", "bin", "yorkie") +
+			": " + strings.Repeat("an uncomfortably long compiler complaint ", 3))
+	}
+	m3 := newInstaller(s3, options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m3)
+	startInstall(t, m3)
+	fits(t, m3, "failed tasks")
+
+	// The finish screen: the PATH hint and a shadowing warning together.
+	r4 := &recorder{}
+	s4 := happySteps(r4, home)
+	s4.findExisting = func(func(string) (string, error), func(string, ...string) ([]byte, error)) (install.Existing, bool) {
+		r4.add("find-existing")
+		return install.Existing{Path: "/usr/bin/yorkie", Version: "1.2.3"}, true
+	}
+	m4 := newInstaller(s4, options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m4)
+	startInstall(t, m4)
+	fits(t, m4, "finish")
+
+	// The uninstall question and its result.
+	send(t, m4, press("q"))
+	r5 := &recorder{}
+	m5 := newInstaller(happySteps(r5, home), options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m5)
+	send(t, m5, press("down"))
+	send(t, m5, press("enter"))
+	for i := 0; i < 3; i++ {
+		fits(t, m5, "uninstall question")
+		send(t, m5, press("y"))
+	}
+	fits(t, m5, "uninstall result")
+}
