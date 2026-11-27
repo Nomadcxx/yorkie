@@ -171,6 +171,7 @@ type installer struct {
 	choice    int
 	question  int
 	prefix    string
+	prefixErr string // inline refusal under the prompt: the folder must be absolute
 	title     string
 	startLine int // view row holding the prefix input, for the cursor
 
@@ -403,6 +404,7 @@ func (m *installer) welcomeKey(k string) (tea.Model, tea.Cmd) {
 				m.title = "Installing Yorkie"
 			}
 			m.prefix = install.DefaultPrefix(m.platform)
+			m.prefixErr = ""
 			m.screen = screenPrefix
 		}
 	case "q", "esc", "ctrl+c":
@@ -441,7 +443,10 @@ func (m *installer) labels() []string {
 	return append(labels, "Uninstall")
 }
 
-// prefixKey edits the install prefix; Enter starts the task list.
+// prefixKey edits the install prefix; Enter starts the task list. A leading ~
+// grows into the home directory; anything that is still not an absolute
+// folder is refused with an inline message instead of installing under the
+// working directory.
 func (m *installer) prefixKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch k := msg.String(); k {
 	case "esc":
@@ -453,16 +458,27 @@ func (m *installer) prefixKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if prefix == "" {
 			prefix = install.DefaultPrefix(m.platform)
 		}
-		m.prefix = filepath.Clean(prefix)
+		if m.platform.Home != "" && (prefix == "~" || strings.HasPrefix(prefix, "~/")) {
+			prefix = filepath.Join(m.platform.Home, strings.TrimPrefix(prefix, "~"))
+		}
+		prefix = filepath.Clean(prefix)
+		if !filepath.IsAbs(prefix) {
+			m.prefixErr = "Use an absolute folder, like ~/.local/bin"
+			return m, nil
+		}
+		m.prefixErr = ""
+		m.prefix = prefix
 		m.newTasks()
 		m.screen = screenTasks
 		return m, m.nextTask()
 	case "backspace":
+		m.prefixErr = ""
 		r := []rune(m.prefix)
 		if len(r) > 0 {
 			m.prefix = string(r[:len(r)-1])
 		}
 	default:
+		m.prefixErr = ""
 		text := msg.Text
 		if text == "" && unicode.IsPrint(rune(msg.Code)) {
 			text = string(msg.Code)
@@ -883,10 +899,12 @@ func (m *installer) body() []string {
 			"",
 			"    " + m.prefix,
 			"",
-			m.dim("Enter continue · Esc back"),
 		}
 		m.startLine = len(m.header()) + 1 + 3
-		return lines
+		if m.prefixErr != "" {
+			lines = append(lines, m.bad(m.prefixErr), "")
+		}
+		return append(lines, m.dim("Enter continue · Esc back"))
 	case screenTasks:
 		lines := []string{m.accent(m.title), ""}
 		for _, t := range m.tasks {

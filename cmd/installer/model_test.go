@@ -277,6 +277,76 @@ func TestFailedTaskStopsAndShowsLog(t *testing.T) {
 	}
 }
 
+func TestPrefixExpandsTildeAgainstHome(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	d, home := testDirs(t)
+	r := &recorder{}
+	s := happySteps(r, home)
+	var dest string
+	s.installBinary = func(src, dst string) error {
+		r.add("install-binary")
+		dest = dst
+		return nil
+	}
+	m := newInstaller(s, options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m)
+	r.calls = nil
+	send(t, m, press("enter")) // Install
+	for m.prefix != "" {
+		send(t, m, press("backspace"))
+	}
+	for _, c := range []string{"~", "/", "b", "i", "n"} {
+		send(t, m, press(c))
+	}
+	send(t, m, press("enter"))
+	if want := filepath.Join(home, "bin"); m.prefix != want {
+		t.Errorf("prefix = %q, want %q", m.prefix, want)
+	}
+	if want := filepath.Join(home, "bin", "yorkie"); dest != want {
+		t.Errorf("the binary landed at %q, want %q", dest, want)
+	}
+}
+
+func TestPrefixRefusesRelativeFolders(t *testing.T) {
+	d, home := testDirs(t)
+	r := &recorder{}
+	m := newInstaller(happySteps(r, home), options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m)
+	r.calls = nil
+	send(t, m, press("enter")) // Install
+	for m.prefix != "" {
+		send(t, m, press("backspace"))
+	}
+	for _, c := range []string{"b", "i", "n"} {
+		send(t, m, press(c))
+	}
+	send(t, m, press("enter"))
+	if m.screen != screenPrefix {
+		t.Fatalf("screen = %d after a relative prefix, want to stay on the prompt", m.screen)
+	}
+	view := strings.Join(plain(m), "\n")
+	if !strings.Contains(view, "Use an absolute folder, like ~/.local/bin") {
+		t.Errorf("no inline refusal in:\n%s", view)
+	}
+	if len(r.calls) != 0 {
+		t.Errorf("tasks started with a relative prefix: %v", r.calls)
+	}
+	// Editing clears the message, and an empty input still takes the default.
+	for _, c := range []string{"backspace", "backspace", "backspace"} {
+		send(t, m, press(c))
+	}
+	if view := strings.Join(plain(m), "\n"); strings.Contains(view, "Use an absolute folder") {
+		t.Errorf("the refusal outlived the edit:\n%s", view)
+	}
+	send(t, m, press("enter"))
+	if m.screen == screenPrefix {
+		t.Fatal("Enter on an empty prefix must accept the default")
+	}
+	if want := filepath.Join(home, ".local", "bin"); m.prefix != want {
+		t.Errorf("prefix = %q, want %q", m.prefix, want)
+	}
+}
+
 func TestUninstallDefaultsKeepEverything(t *testing.T) {
 	d, home := testDirs(t)
 	binary := filepath.Join(home, ".local", "bin", "yorkie")
