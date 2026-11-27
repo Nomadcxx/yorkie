@@ -218,27 +218,85 @@ func TestUninstallKeepsWhatIsNotAsked(t *testing.T) {
 }
 
 func TestUninstallRefusesUnsafeFolders(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Skip("no home directory in this environment")
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home", "u")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
 	}
+	t.Setenv("HOME", home)
+	victim := filepath.Join(dir, "home", "keep.txt")
+	binary := filepath.Join(dir, "bin", "yorkie")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(binary), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
 	tests := []struct {
 		name                      string
 		config, data, cache       string
 		rmConfig, rmData, rmCache bool
 	}{
-		{"empty config path", "", "/d", "/c", true, false, false},
-		{"root as data", "/c", "/", "", false, true, false},
-		{"home as cache", "/c", "/d", home, false, false, true},
+		{"empty config path", "", "/d/yorkie", "/c/yorkie", true, false, false},
+		{"root as data", "/c/yorkie", "/", "", false, true, false},
+		{"home as cache", "/c/yorkie", "/d/yorkie", home, false, false, true},
 		{"home with a trailing slash", "", "", home + string(filepath.Separator), false, false, true},
+		{"parent through ..", "", "", home + "/..", false, false, true},
+		{"parent through .. with a slash", "", "", home + "/../", false, false, true},
+		{"relative folder", "yorkie", "", "", true, false, false},
+		{"ancestor of home", "", "", filepath.Join(dir, "home"), false, false, true},
+		{"absolute but not named yorkie", "", filepath.Join(dir, "bin"), "", false, true, false},
 	}
 	for _, tt := range tests {
-		err := Uninstall("", tt.rmConfig, tt.rmData, tt.rmCache, tt.config, tt.data, tt.cache)
-		if err == nil {
+		if err := Uninstall(binary, tt.rmConfig, tt.rmData, tt.rmCache, tt.config, tt.data, tt.cache); err == nil {
 			t.Errorf("%s: accepted", tt.name)
 		}
 		if _, err := os.Stat(home); err != nil {
 			t.Fatalf("%s: the home directory is gone: %v", tt.name, err)
 		}
+		if _, err := os.Stat(victim); err != nil {
+			t.Fatalf("%s: a neighbour of the target was deleted: %v", tt.name, err)
+		}
+		if _, err := os.Stat(binary); err != nil {
+			t.Fatalf("%s: the binary was removed by a refused call: %v", tt.name, err)
+		}
+	}
+}
+
+// A refused folder stops the uninstall before anything is touched: the
+// binary and the other, valid folder must survive the failed call.
+func TestUninstallValidatesBeforeDeletingAnything(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "bin", "yorkie")
+	if err := os.MkdirAll(filepath.Dir(binary), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	good := filepath.Join(dir, "config", "yorkie")
+	if err := os.MkdirAll(good, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unsafe := filepath.Join(dir, "data")
+	if err := os.MkdirAll(unsafe, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := Uninstall(binary, true, true, false, good, unsafe, filepath.Join(dir, "cache", "yorkie"))
+	if err == nil {
+		t.Fatal("the unsafe data folder was accepted")
+	}
+	if _, statErr := os.Stat(binary); statErr != nil {
+		t.Errorf("the binary was removed despite the refusal: %v", statErr)
+	}
+	if _, statErr := os.Stat(good); statErr != nil {
+		t.Errorf("the valid config folder was removed despite the refusal: %v", statErr)
+	}
+	if _, statErr := os.Stat(unsafe); statErr != nil {
+		t.Errorf("the refused folder was removed: %v", statErr)
 	}
 }

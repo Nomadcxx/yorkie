@@ -98,39 +98,74 @@ func CreateDirs(config, data, cache string) error {
 }
 
 // Uninstall removes the binary (an absent one is fine) and, only when asked,
-// the configuration, data and cache folders. It never touches anything else
-// and refuses to delete an empty path, the filesystem root or the home
-// directory, so a confused folder choice cannot wreck the machine.
+// the configuration, data and cache folders. It never touches anything else.
+// Every requested folder is validated first, so a refused path leaves a
+// complete installation rather than a partial uninstall.
 func Uninstall(binary string, removeConfig, removeData, removeCache bool, config, data, cache string) error {
-	if err := os.Remove(binary); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove %s: %w", binary, err)
-	}
-	for _, folder := range []struct {
+	wanted := []struct {
 		remove bool
 		path   string
 	}{
 		{removeConfig, config},
 		{removeData, data},
 		{removeCache, cache},
-	} {
+	}
+	folders := make([]string, 0, len(wanted))
+	for _, folder := range wanted {
 		if !folder.remove {
 			continue
 		}
-		if err := removeFolder(folder.path); err != nil {
+		cleaned, err := folderToRemove(folder.path)
+		if err != nil {
 			return err
+		}
+		folders = append(folders, cleaned)
+	}
+	if err := os.Remove(binary); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove %s: %w", binary, err)
+	}
+	for _, folder := range folders {
+		if err := os.RemoveAll(folder); err != nil {
+			return fmt.Errorf("remove %s: %w", folder, err)
 		}
 	}
 	return nil
 }
 
-// removeFolder deletes a whole Yorkie folder after checking it is one.
-func removeFolder(path string) error {
+// folderToRemove checks that a path can only be the Yorkie folder it claims:
+// absolute, with no ".." element anywhere (checked before cleaning, which
+// would collapse the climb), named yorkie once cleaned, and never the
+// filesystem root, the home directory or a folder holding it. The result is
+// the cleaned path to delete.
+func folderToRemove(path string) (string, error) {
 	if path == "" {
-		return errors.New("refusing to remove an empty folder path")
+		return "", errors.New("refusing to remove an empty folder path")
 	}
-	home, _ := os.UserHomeDir()
-	if cleaned := filepath.Clean(path); cleaned == "/" || (home != "" && cleaned == home) {
-		return fmt.Errorf("refusing to remove %s", cleaned)
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("refusing to remove %s: the path is not absolute", path)
 	}
-	return os.RemoveAll(path)
+	for _, element := range strings.Split(path, string(filepath.Separator)) {
+		if element == ".." {
+			return "", fmt.Errorf("refusing to remove %s: path contains %q", path, "..")
+		}
+	}
+	cleaned := filepath.Clean(path)
+	if cleaned == "/" {
+		return "", fmt.Errorf("refusing to remove %s: it is the filesystem root", path)
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		home = filepath.Clean(home)
+		if cleaned == home || wraps(cleaned, home) {
+			return "", fmt.Errorf("refusing to remove %s: it is the home directory or holds it", path)
+		}
+	}
+	if filepath.Base(cleaned) != "yorkie" {
+		return "", fmt.Errorf("refusing to remove %s: the folder is not named yorkie", path)
+	}
+	return cleaned, nil
+}
+
+// wraps reports whether folder sits strictly above target; both are cleaned.
+func wraps(folder, target string) bool {
+	return target != folder && strings.HasPrefix(target, folder+string(filepath.Separator))
 }
