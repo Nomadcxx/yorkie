@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/yorkie.svg" alt="Yorkie" width="640"></p>
+
 # Yorkie
 
 A Go TUI and CLI for finding audiobooks on AudioBookBay, abook.link and Newznab indexers, and sending them to qBittorrent or SABnzbd. Yorkie then tracks each download until Audiobookshelf lists it as a playable book.
