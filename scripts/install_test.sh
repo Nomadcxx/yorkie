@@ -10,7 +10,8 @@
 #
 # Cases: a good archive reaches the installer with --from; a tampered archive
 # fails the checksum and installs nothing; an unknown architecture exits 1 with
-# an "unsupported" message; root is refused with the home-directory notice.
+# an "unsupported" message; root is refused with the home-directory notice; a
+# truncated copy of the script runs nothing at all.
 # Needs setsid (to run cases without a controlling terminal) and, for the one
 # case that needs a terminal, either a tty or util-linux script.
 set -euo pipefail
@@ -155,5 +156,23 @@ grep -qF 'Run this as your own user, not root: Yorkie installs into your home di
 [ ! -e "$marker" ] || bail "root: the installer ran anyway" "$tmp/root.err"
 passes=$((passes + 1))
 echo "ok $passes - root is refused with the home-directory notice"
+
+# 5. A download cut off mid-script must run nothing (curl | bash can truncate).
+# Cut at 60% of the file and run it as root: a script whose body executes
+# top-level prints the root refusal before the cut matters, while a script
+# wrapped in a main() called on its last line is only a broken definition and
+# stays silent.
+size="$(wc -c <"$install_sh")"
+head -c "$((size * 60 / 100))" "$install_sh" >"$tmp/truncated.sh"
+rm -f "$marker"
+status=0
+no_tty env YORKIE_TEST_EUID=0 HOME="$test_home" \
+	bash "$tmp/truncated.sh" >"$tmp/truncated.out" 2>"$tmp/truncated.err" || status=$?
+[ "$status" -ne 0 ] || bail "truncated: install.sh exited 0" "$tmp/truncated.err"
+! grep -qF 'Run this as your own user' "$tmp/truncated.err" ||
+	bail "truncated: a partial script ran the root check" "$tmp/truncated.err"
+[ ! -e "$marker" ] || bail "truncated: the installer ran anyway" "$tmp/truncated.err"
+passes=$((passes + 1))
+echo "ok $passes - a truncated install.sh runs nothing"
 
 echo "install_test: $passes cases passed"
