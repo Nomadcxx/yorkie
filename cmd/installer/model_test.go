@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -333,6 +334,36 @@ func TestUninstallDefaultsKeepEverything(t *testing.T) {
 
 func TestFinishRunsSetup(t *testing.T) {
 	d, home := testDirs(t)
+	var execCalls int
+	r := &recorder{}
+	m := newInstaller(happySteps(r, home), options{
+		source: ".", dirs: d, version: "dev", noColor: true,
+		exec: func(path string, args, env []string) error {
+			execCalls++
+			return nil
+		},
+	})
+	startModel(t, m)
+	startInstall(t, m)
+	cmd := send(t, m, press("y"))
+	// y records the intent and quits; the exec happens in main, after the
+	// terminal is restored, never inside Update.
+	if cmd == nil {
+		t.Fatal("y on the finish screen must quit")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Error("y on the finish screen must quit")
+	}
+	if !m.setup {
+		t.Error("y must record the setup intent")
+	}
+	if execCalls != 0 {
+		t.Error("Update must not exec while the TUI holds the terminal")
+	}
+}
+
+func TestSetupRunsAfterExit(t *testing.T) {
+	d, home := testDirs(t)
 	var argv0 string
 	var argv []string
 	r := &recorder{}
@@ -346,6 +377,10 @@ func TestFinishRunsSetup(t *testing.T) {
 	startModel(t, m)
 	startInstall(t, m)
 	send(t, m, press("y"))
+	var stderr strings.Builder
+	if code := postRun(m, io.Discard, &stderr); code != 1 {
+		t.Errorf("postRun code %d, want 1 after a failed exec", code)
+	}
 	want := filepath.Join(home, ".local", "bin", "yorkie")
 	if argv0 != want {
 		t.Errorf("exec target %q, want %q", argv0, want)
@@ -353,9 +388,179 @@ func TestFinishRunsSetup(t *testing.T) {
 	if !slices.Equal(argv, []string{"yorkie", "setup"}) {
 		t.Errorf("exec args %v, want [yorkie setup]", argv)
 	}
-	// When exec fails the screen stays and shows the error.
-	if !strings.Contains(strings.Join(plain(m), "\n"), "exec failed") {
-		t.Error("a failed exec must be shown")
+	if !strings.Contains(stderr.String(), "exec failed") {
+		t.Errorf("the exec error must reach stderr: %q", stderr.String())
+	}
+}
+
+func TestRecapPrintsCopyableLines(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	d, home := testDirs(t)
+	r := &recorder{}
+	s := happySteps(r, home)
+	s.findExisting = func(func(string) (string, error), func(string, ...string) ([]byte, error)) (install.Existing, bool) {
+		r.add("find-existing")
+		return install.Existing{Path: "/usr/bin/yorkie", Version: "1.2.3"}, true
+	}
+	m := newInstaller(s, options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m)
+	startInstall(t, m)
+	var stdout strings.Builder
+	postRun(m, &stdout, io.Discard)
+	out := stdout.String()
+	dest := filepath.Join(home, ".local", "bin", "yorkie")
+	// The install path, the PATH line with its file, and the shadowing
+	// warning print verbatim so they can be copied out of the terminal.
+	if !strings.Contains(out, dest) {
+		t.Errorf("no install path in recap:\n%s", out)
+	}
+	if !strings.Contains(out, "~/.zshrc") || !strings.Contains(out, "export PATH=\""+filepath.Join(home, ".local", "bin")+":$PATH\"") {
+		t.Errorf("the PATH line is not verbatim in recap:\n%s", out)
+	}
+	if !strings.Contains(out, "/usr/bin/yorkie") || !strings.Contains(out, "comes earlier") {
+		t.Errorf("no shadowing warning in recap:\n%s", out)
+	}
+	if strings.Contains(out, "\x1b[") {
+		t.Errorf("the recap must be plain text: %q", out)
+	}
+	// A failed install recaps nothing.
+	r2 := &recorder{}
+	s2 := happySteps(r2, home)
+	s2.installBinary = func(src, dest string) error {
+		r2.add("install-binary")
+		return errors.New("nope")
+	}
+	m2 := newInstaller(s2, options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m2)
+	startInstall(t, m2)
+	var quiet strings.Builder
+	postRun(m2, &quiet, io.Discard)
+	if quiet.Len() != 0 {
+		t.Errorf("a failed install must not recap: %q", quiet.String())
+	}
+}
+
+func TestUninstallNamesTheBinaryItRemoves(t *testing.T) {
+	d, home := testDirs(t)
+	binary := filepath.Join(home, ".local", "bin", "yorkie")
+	if err := os.MkdirAll(filepath.Dir(binary), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary, []byte("binary\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := &recorder{}
+	m := newInstaller(happySteps(r, home), options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m)
+	send(t, m, press("down"))
+	send(t, m, press("enter"))
+	view := strings.Join(plain(m), "\n")
+	// Long tmp paths wrap, so check the intro and the path separately.
+	if !strings.Contains(view, "Remove ") || !strings.Contains(view, binary) {
+		t.Errorf("the first question must name the binary:\n%s", view)
+	}
+
+	// With no binary at the target, the screen says so and still asks.
+	r2 := &recorder{}
+	d2, home2 := testDirs(t)
+	m2 := newInstaller(happySteps(r2, home2), options{source: ".", dirs: d2, version: "dev", noColor: true})
+	startModel(t, m2)
+	send(t, m2, press("down"))
+	send(t, m2, press("enter"))
+	view = strings.Join(plain(m2), "\n")
+	if !strings.Contains(view, "No Yorkie binary found at") ||
+		!strings.Contains(view, filepath.Join(home2, ".local", "bin", "yorkie")) {
+		t.Errorf("a missing binary must be named:\n%s", view)
+	}
+	wanted := []string{"Remove your configuration?", "Remove the database?", "Remove the cover cache."}
+	for i, w := range wanted {
+		view = strings.Join(plain(m2), "\n")
+		if !strings.Contains(view, w) {
+			t.Fatalf("question %d must render:\n%s", i+1, view)
+		}
+		send(t, m2, press("n"))
+	}
+	if !strings.Contains(strings.Join(plain(m2), "\n"), "Nothing was removed") {
+		t.Error("the result must state nothing was removed")
+	}
+	// The log is written before the removal and never after: a removed
+	// cache folder must not be recreated by a trailing log line.
+	if _, err := os.Stat(filepath.Join(d2.cache, "install.log")); err != nil {
+		t.Errorf("the log written before removal is missing: %v", err)
+	}
+	entries, err := os.ReadDir(d2.cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() != "install.log" {
+			t.Errorf("unexpected cache content after uninstall: %s", e.Name())
+		}
+	}
+}
+
+func TestQuitWhileTaskRunsIsIgnored(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	d, home := testDirs(t)
+	r := &recorder{}
+	m := newInstaller(happySteps(r, home), options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m)
+	send(t, m, press("enter")) // prefix
+	m.Update(press("enter"))   // start the list; task 0 runs until applied
+	if m.running < 0 {
+		t.Fatal("task 0 must be running before its command is applied")
+	}
+	send(t, m, press("q"))
+	send(t, m, press("esc"))
+	if m.screen != screenTasks || m.running < 0 {
+		t.Fatal("q/esc must be ignored while a task runs")
+	}
+	if m.ExitCode() != 0 {
+		t.Errorf("ignored keys must not set an exit code, got %d", m.ExitCode())
+	}
+	// Ctrl+C stops: it quits with exit 1 and removes the build temp dir.
+	sub := filepath.Join(t.TempDir(), "yorkie-installer-x")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m.buildDir = sub
+	cmd := send(t, m, press("ctrl+c"))
+	if cmd == nil {
+		t.Fatal("ctrl+c must quit even mid-task")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Error("ctrl+c must quit")
+	}
+	if m.ExitCode() != 1 {
+		t.Errorf("ExitCode() = %d, want 1 after ctrl+c", m.ExitCode())
+	}
+	if _, err := os.Stat(sub); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the build temp dir survived ctrl+c: %s", sub)
+	}
+}
+
+func TestFailedInstallRemovesBuildDir(t *testing.T) {
+	d, home := testDirs(t)
+	r := &recorder{}
+	s := happySteps(r, home)
+	var dir string
+	s.installBinary = func(src, dest string) error {
+		r.add("install-binary")
+		dir = filepath.Join(filepath.Dir(src), "marker") // the temp build dir the model passed in
+		return errors.New("disk full")
+	}
+	m := newInstaller(s, options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m)
+	r.calls = nil
+	startInstall(t, m)
+	if m.buildDir != "" {
+		t.Error("the model still references the build dir after the failure")
+	}
+	if dir == "" {
+		t.Fatal("the install step never saw a build dir")
+	}
+	if _, err := os.Stat(filepath.Dir(dir)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the build temp dir survived the failure: %s", filepath.Dir(dir))
 	}
 }
 

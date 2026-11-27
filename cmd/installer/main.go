@@ -22,11 +22,11 @@ import (
 // version is stamped by -ldflags at release time.
 var version = "dev"
 
-func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
+func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 // run picks the install mode, wires the real steps, and returns the exit
 // code: 2 for a bad mode, 1 for a failed install, 0 to leave.
-func run(args []string, stderr io.Writer) int {
+func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("installer", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	from := fs.String("from", "", "directory holding a bundled yorkie binary")
@@ -73,7 +73,36 @@ func run(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	return postRun(m, stdout, stderr)
+}
+
+// postRun prints the copyable facts of a finished install and honours a
+// recorded setup intent, both after the terminal left the alt screen.
+func postRun(m *installer, stdout, stderr io.Writer) int {
+	if m.installed {
+		recap(stdout, m)
+	}
+	if m.setup {
+		binary := filepath.Join(m.prefix, "yorkie")
+		if err := m.exec(binary, []string{"yorkie", "setup"}, os.Environ()); err != nil {
+			fmt.Fprintln(stderr, "setup did not start: "+err.Error())
+			return 1
+		}
+	}
 	return m.ExitCode()
+}
+
+// recap prints plain-text lines a user can select and copy from the
+// terminal: where the binary went, the PATH line with its file, and any
+// shadowing warning.
+func recap(w io.Writer, m *installer) {
+	fmt.Fprintf(w, "Yorkie installed at %s\n", filepath.Join(m.prefix, "yorkie"))
+	if m.needPath {
+		fmt.Fprintf(w, "Add this to %s:\n%s\n", m.pathFile, m.pathLine)
+	}
+	if m.shadow != "" {
+		fmt.Fprintln(w, m.shadow)
+	}
 }
 
 // realSteps wires the model to the system, matching internal/install.

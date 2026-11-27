@@ -189,7 +189,11 @@ type installer struct {
 	needPath   bool
 	pathFile   string
 	pathLine   string
-	finishErr  string
+	binary     string // what the uninstall will remove
+	noBinary   bool   // nothing exists at m.binary
+	setup      bool   // exec intent honoured by main after the screen is back
+	installed  bool   // the finish screen was reached
+	logClosed  bool   // the cache may be gone: no log writes after it
 	answers    [3]bool
 	removed    []string
 	uninstallE string
@@ -303,12 +307,10 @@ func (m *installer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case stepMsg:
 		return m.step(msg)
 	case uninstallMsg:
+		m.logClosed = true // a removed cache folder must not come back via the log
 		if msg.err != nil {
 			m.exit = 1
 			m.uninstallE = msg.err.Error()
-			m.log("Uninstall: failed: " + msg.err.Error())
-		} else {
-			m.log("Uninstall: done")
 		}
 		m.removed = msg.removed
 		m.screen = screenResults
@@ -338,7 +340,14 @@ func (m *installer) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.prefixKey(msg)
 	case screenTasks:
 		switch msg.String() {
-		case "q", "esc", "ctrl+c":
+		case "ctrl+c":
+			m.exit = 1
+			m.dropBuildDir() // stop now, and leave no temp dir behind
+			return m, tea.Quit
+		case "q", "esc":
+			if m.running >= 0 {
+				return m, nil // quitting mid-task would leave half an install
+			}
 			return m, tea.Quit
 		}
 		return m, nil
@@ -363,6 +372,9 @@ func (m *installer) welcomeKey(k string) (tea.Model, tea.Cmd) {
 		switch m.items()[m.choice] {
 		case itemUninstall:
 			m.prefix = install.DefaultPrefix(m.platform)
+			m.binary = m.uninstallTarget()
+			_, err := m.steps.stat(m.binary)
+			m.noBinary = err != nil
 			m.question = 0
 			m.answers = [3]bool{}
 			m.screen = screenQuestions
@@ -450,12 +462,9 @@ func (m *installer) prefixKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 func (m *installer) finishKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "y", "Y":
-		binary := filepath.Join(m.prefix, "yorkie")
-		if err := m.exec(binary, []string{"yorkie", "setup"}, os.Environ()); err != nil {
-			m.finishErr = err.Error()
-			m.log("Setup: failed: " + err.Error())
-			return m, nil
-		}
+		// Exec inside Update would run with raw mode and the alt screen
+		// still held. Record the intent; main execs after quitting.
+		m.setup = true
 		return m, tea.Quit
 	case "n", "N", "q", "esc", "ctrl+c":
 		return m, tea.Quit
@@ -488,9 +497,11 @@ func (m *installer) questionKey(k string) (tea.Model, tea.Cmd) {
 // uninstallCmd removes the binary and whatever the user agreed to. The
 // kept folders are never touched, so they never appear in the report.
 func (m *installer) uninstallCmd() tea.Cmd {
-	s, d, answers := m.steps, m.dirs, m.answers
-	binary := filepath.Join(m.prefix, "yorkie")
+	s, d, answers, binary := m.steps, m.dirs, m.answers, m.binary
 	return func() tea.Msg {
+		// Log the outcome before the folders go: after a cache removal no
+		// write may touch that path again.
+		m.log("Uninstall: started")
 		exists := func(p string) bool {
 			_, err := s.stat(p)
 			return err == nil
@@ -522,6 +533,7 @@ func (m *installer) nextTask() tea.Cmd {
 	}
 	if m.screen != screenFinish {
 		m.screen = screenFinish
+		m.installed = true
 	}
 	return nil
 }
@@ -666,6 +678,9 @@ func (m *installer) step(msg stepMsg) (tea.Model, tea.Cmd) {
 		m.exit = 1
 		m.errText = msg.err.Error()
 		m.log(t.name + ": failed: " + msg.err.Error())
+		if msg.index >= 3 {
+			m.dropBuildDir() // the temp build is unusable after any later failure
+		}
 		return m, nil
 	case msg.skip:
 		t.status = taskSkipped
@@ -683,10 +698,7 @@ func (m *installer) step(msg stepMsg) (tea.Model, tea.Cmd) {
 	case 2:
 		m.src, m.buildDir = msg.src, msg.buildDir
 	case 3:
-		if m.buildDir != "" {
-			os.RemoveAll(m.buildDir) // the temporary build output is spent
-			m.buildDir = ""
-		}
+		m.dropBuildDir() // the temporary build output is spent
 	case 4:
 		m.needPath, m.pathFile, m.pathLine = msg.needPath, msg.pathFile, msg.pathLine
 	}
@@ -696,6 +708,9 @@ func (m *installer) step(msg stepMsg) (tea.Model, tea.Cmd) {
 // log appends one outcome line to the install log, ignoring failures: the
 // log must never break the install.
 func (m *installer) log(line string) {
+	if m.logClosed {
+		return
+	}
 	if err := os.MkdirAll(filepath.Dir(m.logPath), 0o755); err != nil {
 		return
 	}
@@ -734,15 +749,51 @@ func (m *installer) View() tea.View {
 	if len(lines) > m.height {
 		lines = lines[:m.height]
 	}
-	for i, line := range lines {
-		lines[i] = terminal.Truncate(line, m.width, "")
+	wrapped := make([]string, 0, len(lines))
+	for _, line := range lines {
+		wrapped = append(wrapped, splitWide(line, m.width)...)
 	}
-	v := tea.NewView(strings.Join(lines, "\n"))
+	if len(wrapped) > m.height {
+		wrapped = wrapped[:m.height]
+	}
+	v := tea.NewView(strings.Join(wrapped, "\n"))
 	v.AltScreen = true
 	if m.screen == screenPrefix {
-		v.Cursor = tea.NewCursor(4+terminal.StringWidth(m.prefix), m.startLine)
+		frags := splitWide("    "+m.prefix, m.width)
+		v.Cursor = tea.NewCursor(terminal.StringWidth(frags[len(frags)-1]), m.startLine+len(frags)-1)
 	}
 	return v
+}
+
+// splitWide wraps a line that is wider than the terminal instead of
+// cutting it, so long paths and export lines stay readable and copyable.
+// Styled lines keep the old cut: wrapping them could leak the escape
+// sequence across the break.
+func splitWide(line string, width int) []string {
+	if width <= 0 || terminal.StringWidth(line) <= width {
+		return []string{line}
+	}
+	if strings.Contains(line, "\x1b[") {
+		return []string{terminal.Truncate(line, width, "")}
+	}
+	return strings.Split(terminal.Wrap(line, width, " "), "\n")
+}
+
+// uninstallTarget is the binary the uninstall removes: what FindExisting
+// located when something was found, else the default prefix path.
+func (m *installer) uninstallTarget() string {
+	if m.hasExisting && m.existing.Path != "" {
+		return m.existing.Path
+	}
+	return filepath.Join(install.DefaultPrefix(m.platform), "yorkie")
+}
+
+// dropBuildDir removes the temporary build directory if one is pending.
+func (m *installer) dropBuildDir() {
+	if m.buildDir != "" {
+		os.RemoveAll(m.buildDir)
+		m.buildDir = ""
+	}
 }
 
 // header is the animated frame while it runs, then the static block.
@@ -824,18 +875,25 @@ func (m *installer) body() []string {
 			}
 			lines = append(lines, "")
 		}
-		if m.finishErr != "" {
-			lines = append(lines, m.bad("Setup did not start: "+m.finishErr), "")
-		}
 		return append(lines, "Run yorkie setup now? y/N")
 	case screenQuestions:
-		return []string{
+		context := "Remove " + m.binary + "?"
+		if m.noBinary {
+			context = "No Yorkie binary found at " + m.binary
+		}
+		lines := []string{
 			m.accent(fmt.Sprintf("Uninstalling Yorkie (%d of %d)", m.question+1, len(questions))),
+		}
+		// Style after splitting: one escape run must not cross a line.
+		for _, frag := range splitWide(context, m.width) {
+			lines = append(lines, m.dim(frag))
+		}
+		return append(lines,
 			"",
-			questions[m.question] + " y/N",
+			questions[m.question]+" y/N",
 			"",
 			m.dim("y yes · n/Enter no · Esc back"),
-		}
+		)
 	case screenResults:
 		if m.uninstallE != "" {
 			lines := []string{m.bad("The uninstall failed."), ""}
@@ -845,8 +903,14 @@ func (m *installer) body() []string {
 			return append(lines, m.dim("q quit"))
 		}
 		lines := []string{m.accent("Yorkie is uninstalled."), ""}
+		if m.noBinary && len(m.removed) == 0 {
+			lines = append(lines, "Nothing was removed.")
+		}
 		for _, path := range m.removed {
 			lines = append(lines, "Removed "+path)
+		}
+		if !m.noBinary && len(m.removed) == 0 {
+			lines = append(lines, "The binary was already gone.")
 		}
 		return append(lines, "", m.dim("q quit"))
 	}
