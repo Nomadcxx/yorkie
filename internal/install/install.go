@@ -1,0 +1,136 @@
+package install
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// command builds an external command; tests replace it to avoid compiling
+// the real binary.
+var command = exec.CommandContext
+
+// InstallBinary copies src over dest atomically: the bytes land in a random
+// temporary file in dest's directory, are made executable and synced, then
+// renamed into place. Any failure removes the temporary file and leaves an
+// existing dest untouched. The dest directory is created with mode 0755.
+func InstallBinary(src, dest string) (err error) {
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create %s: %w", dir, err)
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", src, err)
+	}
+	defer in.Close()
+	tmp, err := os.CreateTemp(dir, filepath.Base(dest)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("create temporary file in %s: %w", dir, err)
+	}
+	defer func() {
+		if err != nil {
+			tmp.Close()
+			os.Remove(tmp.Name())
+		}
+	}()
+	if _, err = io.Copy(tmp, in); err != nil {
+		return fmt.Errorf("copy %s: %w", src, err)
+	}
+	if err = tmp.Chmod(0o755); err != nil {
+		return fmt.Errorf("mark %s executable: %w", tmp.Name(), err)
+	}
+	if err = tmp.Sync(); err != nil {
+		return fmt.Errorf("sync %s: %w", tmp.Name(), err)
+	}
+	if err = tmp.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", tmp.Name(), err)
+	}
+	if err = os.Rename(tmp.Name(), dest); err != nil {
+		return fmt.Errorf("replace %s: %w", dest, err)
+	}
+	return nil
+}
+
+// BuildFromSource compiles ./cmd/yorkie in the repository at repo into out,
+// the way the Makefile does, and reports the compiler's own output on
+// failure; it contains no secrets.
+func BuildFromSource(ctx context.Context, repo, out, version string) error {
+	cmd := command(ctx, "go", "build", "-buildvcs=false", "-trimpath",
+		"-ldflags", "-X main.version="+version, "-o", out, "./cmd/yorkie")
+	cmd.Dir = repo
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return fmt.Errorf("build from source: %s: %w", msg, err)
+		}
+		return fmt.Errorf("build from source: %w", err)
+	}
+	return nil
+}
+
+// CreateDirs makes the installer's folders: the configuration directory
+// private (existing ones are tightened to 0700), data and cache readable.
+func CreateDirs(config, data, cache string) error {
+	if err := os.MkdirAll(config, 0o700); err != nil {
+		return fmt.Errorf("create %s: %w", config, err)
+	}
+	if err := os.Chmod(config, 0o700); err != nil {
+		return fmt.Errorf("protect %s: %w", config, err)
+	}
+	for _, dir := range []string{data, cache} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("create %s: %w", dir, err)
+		}
+		if err := os.Chmod(dir, 0o755); err != nil {
+			return fmt.Errorf("share %s: %w", dir, err)
+		}
+	}
+	return nil
+}
+
+// Uninstall removes the binary (an absent one is fine) and, only when asked,
+// the configuration, data and cache folders. It never touches anything else
+// and refuses to delete an empty path, the filesystem root or the home
+// directory, so a confused folder choice cannot wreck the machine.
+func Uninstall(binary string, removeConfig, removeData, removeCache bool, config, data, cache string) error {
+	if err := os.Remove(binary); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove %s: %w", binary, err)
+	}
+	for _, folder := range []struct {
+		remove bool
+		path   string
+	}{
+		{removeConfig, config},
+		{removeData, data},
+		{removeCache, cache},
+	} {
+		if !folder.remove {
+			continue
+		}
+		if err := removeFolder(folder.path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// removeFolder deletes a whole Yorkie folder after checking it is one.
+func removeFolder(path string) error {
+	if path == "" {
+		return errors.New("refusing to remove an empty folder path")
+	}
+	home, _ := os.UserHomeDir()
+	if cleaned := filepath.Clean(path); cleaned == "/" || (home != "" && cleaned == home) {
+		return fmt.Errorf("refusing to remove %s", cleaned)
+	}
+	return os.RemoveAll(path)
+}

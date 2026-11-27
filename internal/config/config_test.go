@@ -344,6 +344,44 @@ func TestEnvironmentOverridesFixedServices(t *testing.T) {
 	}
 }
 
+func TestDirs(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
+	configDir, dataDir, cacheDir, err := Dirs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if configDir != filepath.Join(dir, "config", "yorkie") || dataDir != filepath.Join(dir, "data", "yorkie") || cacheDir != filepath.Join(dir, "cache", "yorkie") {
+		t.Fatalf("Dirs = %q %q %q, want the XDG directories with yorkie", configDir, dataDir, cacheDir)
+	}
+
+	// Unset or relative variables fall back to the home directory on every
+	// platform, including the cache: XDG rules, not ~/Library/Caches.
+	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("HOME", "/h")
+	configDir, dataDir, cacheDir, err = Dirs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ got, want string }{
+		{configDir, filepath.FromSlash("/h/.config/yorkie")},
+		{dataDir, filepath.FromSlash("/h/.local/share/yorkie")},
+		{cacheDir, filepath.FromSlash("/h/.cache/yorkie")},
+	} {
+		if tt.got != tt.want {
+			t.Errorf("Dir = %q, want %q", tt.got, tt.want)
+		}
+	}
+	t.Setenv("XDG_CACHE_HOME", "relative")
+	if _, _, cacheDir, err := Dirs(); err != nil || cacheDir != filepath.FromSlash("/h/.cache/yorkie") {
+		t.Errorf("relative XDG_CACHE_HOME = %q, err %v; want the home fallback", cacheDir, err)
+	}
+}
+
 func TestDefaultPathIgnoresLibraryOnDarwin(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("HOME", "/h")

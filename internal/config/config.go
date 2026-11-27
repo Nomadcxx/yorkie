@@ -52,15 +52,43 @@ var keys = []string{
 // DefaultPath is config.toml in the user's configuration directory. XDG wins
 // over the platform's own so the file sits in one place on every system.
 func DefaultPath() (string, error) {
-	dir := os.Getenv("XDG_CONFIG_HOME")
+	dir, err := xdgDir("configuration", "XDG_CONFIG_HOME", ".config")
+	if err != nil {
+		return "", fmt.Errorf("%w; specify --config", err)
+	}
+	return filepath.Join(dir, "config.toml"), nil
+}
+
+// Dirs returns the three Yorkie folders: configuration, data and cache. Each
+// is the matching XDG directory when it holds an absolute path, otherwise the
+// standard location under the home directory, on every platform: the cache
+// follows XDG rules rather than ~/Library/Caches on macOS.
+func Dirs() (configDir, dataDir, cacheDir string, err error) {
+	if configDir, err = xdgDir("configuration", "XDG_CONFIG_HOME", ".config"); err != nil {
+		return "", "", "", err
+	}
+	if dataDir, err = xdgDir("data", "XDG_DATA_HOME", filepath.Join(".local", "share")); err != nil {
+		return "", "", "", err
+	}
+	if cacheDir, err = xdgDir("cache", "XDG_CACHE_HOME", ".cache"); err != nil {
+		return "", "", "", err
+	}
+	return configDir, dataDir, cacheDir, nil
+}
+
+// xdgDir resolves one of the Yorkie folders: the environment variable when it
+// holds an absolute path, otherwise the fallback under the user's home
+// directory. The result carries the yorkie subdirectory.
+func xdgDir(label, env, fallback string) (string, error) {
+	dir := os.Getenv(env)
 	if !filepath.IsAbs(dir) {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", errors.New("cannot determine the user configuration directory; specify --config")
+			return "", fmt.Errorf("cannot determine the user %s directory", label)
 		}
-		dir = filepath.Join(home, ".config")
+		dir = filepath.Join(home, fallback)
 	}
-	return filepath.Join(dir, "yorkie", "config.toml"), nil
+	return filepath.Join(dir, "yorkie"), nil
 }
 
 // Load reads config.toml, applies the environment overrides and validates the
@@ -112,24 +140,16 @@ func Load(p string) (*Config, error) {
 }
 
 // derivedPaths records where the configuration lives and the storage
-// locations its readers compute from the XDG directories.
+// locations its readers compute from the Yorkie folders.
 func derivedPaths(cfg *Config, p string, found bool) error {
-	dataDir := os.Getenv("XDG_DATA_HOME")
-	if !filepath.IsAbs(dataDir) {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return errors.New("cannot determine the user data directory")
-		}
-		dataDir = filepath.Join(home, ".local", "share")
-	}
-	cacheDir, err := os.UserCacheDir()
+	_, dataDir, cacheDir, err := Dirs()
 	if err != nil {
-		return errors.New("cannot determine the user cache directory")
+		return err
 	}
 	cfg.Path = p
 	cfg.Exists = found
-	cfg.DatabasePath = filepath.Join(dataDir, "yorkie", "yorkie.db")
-	cfg.CoverCache = filepath.Join(cacheDir, "yorkie", "covers")
+	cfg.DatabasePath = filepath.Join(dataDir, "yorkie.db")
+	cfg.CoverCache = filepath.Join(cacheDir, "covers")
 	return nil
 }
 
