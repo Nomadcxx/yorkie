@@ -1,0 +1,53 @@
+[
+  {
+    "id": 5,
+    "name": "NZBgeek (Prowlarr)",
+    "enable": true,
+    "protocol": "usenet",
+    "implementation": "Newznab",
+    "fields": [
+      { "name": "url", "value": "https://api.nzbgeek.info" },
+      { "name": "apikey", "value": "PROVIDER-OWN-KEY-MUST-NOT-BE-OFFERED" }
+    ],
+    "capabilities": {
+      "supportsUrlEncoding": true,
+      "categories": [
+        {
+          "id": 3000,
+          "name": "Audio",
+          "subCategories": [
+            { "id": 3030, "name": "Audio/Audiobook" },
+            { "id": 3040, "name": "Audio/Video" }
+          ]
+        },
+        { "id": 7000, "name": "Other" }
+      ]
+    }
+  },
+  {
+    "id": 6,
+    "name": "TorrentZ",
+    "enable": true,
+    "protocol": "torrent",
+    "implementation": "TorrentPotato",
+    "fields": [{ "name": "url", "value": "https://torrentz.example" }],
+    "capabilities": {
+      "categories": [
+        { "id": 2000, "name": "Books", "subCategories": [{ "id": 3030, "name": "Audio/Audiobook" }] }
+      ]
+    }
+  },
+  {
+    "id": 7,
+    "name": "UsenetNoBooks",
+    "enable": true,
+    "protocol": "usenet",
+    "implementation": "Newznab",
+    "fields": [{ "name": "url", "value": "https://usenet-nobooks.example" }],
+    "capabilities": {
+      "categories": [
+        { "id": 5000, "name": "Other", "subCategories": [{ "id": 5010, "name": "Other/X" }] }
+      ]
+    }
+  }
+]
