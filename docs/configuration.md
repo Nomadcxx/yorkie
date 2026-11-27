@@ -190,8 +190,11 @@ yorkie --env-file OLD.env migrate-env
 ```
 
 This requires `--env-file` and refuses `--config`. It writes the default
-`config.toml` and refuses to overwrite an existing one. The original file is
-made private (`0600`) and renamed `OLD.env.migrated-<timestamp>`. Only values
+`config.toml` and refuses to overwrite an existing one. A file you pass
+explicitly is left in place: its bytes, mode and modification time stay as
+they were. Only the `.env` in the configuration directory that Yorkie
+converts by itself on first run is made private (`0600`) and renamed
+`.env.migrated-<timestamp>`, so it cannot migrate a second time. Only values
 read from the file are converted; values coming from the process environment
 are not saved. Migration errors name the key or line at fault, never the
 value.

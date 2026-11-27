@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -75,12 +76,17 @@ func recordEnvOverrides(cfg *Config, fileValues map[string]string) {
 }
 
 // Migrate reads the .env file at envPath, writes it as config.toml at
-// configPath through Save, and renames the source to
-// <envPath>.migrated-<YYYYMMDDHHMMSS> at mode 600, so nothing is lost when
-// the conversion comes out differently than the file looked. Only the file
-// is converted: process environment variables never enter the new config.
-// An existing configPath is refused: Migrate never replaces a configuration
-// by surprise. The returned Config is the one loaded back from configPath.
+// configPath through Save, and returns the Config loaded back from
+// configPath. Only the file is converted: process environment variables
+// never enter the new config. An existing configPath is refused: Migrate
+// never replaces a configuration by surprise.
+//
+// When envPath is the default <config dir>/.env that Load migrates
+// automatically, the source is made private (0600) and renamed to
+// <envPath>.migrated-<YYYYMMDDHHMMSS>: nothing is lost when the conversion
+// comes out differently than the file looked, and a second run cannot
+// migrate it again. Any other file — one a user passed explicitly — is left
+// in place: its bytes, mode and modification time stay as they were.
 func Migrate(envPath, configPath string) (*Config, error) {
 	if _, err := os.Stat(configPath); err == nil {
 		return nil, fmt.Errorf("%s: config.toml already exists", configPath)
@@ -94,6 +100,9 @@ func Migrate(envPath, configPath string) (*Config, error) {
 	cfg.Path = configPath
 	if err := Save(cfg); err != nil {
 		return nil, err
+	}
+	if envPath != filepath.Join(filepath.Dir(configPath), ".env") {
+		return Load(configPath)
 	}
 	if err := os.Chmod(envPath, 0600); err != nil {
 		return nil, fmt.Errorf("%s: secure the migration source: %w", envPath, err)

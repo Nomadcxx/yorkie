@@ -225,6 +225,55 @@ func TestDefaultEnvIsMigratedOnce(t *testing.T) {
 	}
 }
 
+func TestMigrateLeavesExplicitSourceAlone(t *testing.T) {
+	dir := t.TempDir()
+	testEnv(t, dir)
+	envPath := filepath.Join(dir, "OLD.env")
+	if err := os.WriteFile(envPath, []byte(envFixture), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(envPath, 0644); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(envPath, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(envPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	target := filepath.Join(dir, "config.toml")
+	cfg, err := Migrate(envPath, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Exists || cfg.Path != target {
+		t.Error("Migrate did not return the configuration as loaded from config.toml")
+	}
+	after, err := os.ReadFile(envPath)
+	if err != nil {
+		t.Fatalf("the explicitly passed .env disappeared: %v", err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Error("Migrate changed the bytes of an explicitly passed file")
+	}
+	info, err := os.Stat(envPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0644 {
+		t.Errorf("explicit file mode = %v, want it left at 644", info.Mode().Perm())
+	}
+	if !info.ModTime().Equal(stamp) {
+		t.Error("Migrate touched the modification time of an explicitly passed file")
+	}
+	if len(migratedSources(t, dir)) != 0 {
+		t.Error("Migrate renamed an explicitly passed file")
+	}
+}
+
 func TestEnvFileFlagIsReadOnly(t *testing.T) {
 	dir := t.TempDir()
 	testEnv(t, dir)
