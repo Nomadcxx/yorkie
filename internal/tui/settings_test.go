@@ -78,18 +78,40 @@ func TestSecretNeverRendered(t *testing.T) {
 	if view := settingsView(s, 100, 20); !strings.Contains(view, "set · 12 chars") {
 		t.Fatalf("no char count for the stored key:\n%s", view)
 	}
-	pressSettings(t, &s, Services{}, "enter") // editing starts with a fresh value
+	// The secret editor starts empty whatever opened it; typing sets the
+	// new value and Enter commits it.
+	pressSettings(t, &s, Services{}, "enter", "z", "enter")
+	if got := s.draft.SABnzbdAPIKey; got != "z" {
+		t.Fatalf("typed-over secret = %q, want z", got)
+	}
+	// An untouched editor commits no change.
+	pressSettings(t, &s, Services{}, "enter", "enter")
+	if got := s.draft.SABnzbdAPIKey; got != "z" {
+		t.Fatalf("untouched editor dropped the secret to %q", got)
+	}
+	// Esc restores the previous value.
+	pressSettings(t, &s, Services{}, "enter", "q", "esc")
+	if got := s.draft.SABnzbdAPIKey; got != "z" {
+		t.Fatalf("cancelled edit left %q, want z", got)
+	}
+	pressSettings(t, &s, Services{}, "enter") // while open it shows a length
 	check("editing secret")
-	pressSettings(t, &s, Services{}, "esc") // the stored value comes back
-	if s.draft.SABnzbdAPIKey == "" {
-		t.Fatal("esc cancelled the secret's stored value too")
+	pressSettings(t, &s, Services{}, "esc")
+	if got := s.draft.SABnzbdAPIKey; got != "z" {
+		t.Fatalf("esc cancelled the secret's stored value: %q", got)
 	}
 	s.open = 0
 	s.section, s.field = secIndexers, 4 // the stored indexer's API key
 	check("indexer fields")
 
-	// ctrl+u clears a secret in place.
-	s.section, s.field = secDownloaders, 6
+	// ctrl+u inside the editor clears it on commit.
+	s.section, s.open, s.field = secDownloaders, -1, 6
+	pressSettings(t, &s, Services{}, "enter", "ctrl+u", "enter")
+	if s.draft.SABnzbdAPIKey != "" {
+		t.Fatal("ctrl+u did not clear the open editor")
+	}
+	// ctrl+u on the row clears the secret in place.
+	s.draft.SABnzbdAPIKey = "abcdef123456"
 	pressSettings(t, &s, Services{}, "ctrl+u")
 	if s.draft.SABnzbdAPIKey != "" {
 		t.Fatal("ctrl+u did not clear the API key")
@@ -137,7 +159,7 @@ func TestSaveRequiresValidDraft(t *testing.T) {
 	if !strings.Contains(view, "downloaders.qbittorrent.url") {
 		t.Fatalf("no validation error shown:\n%s", view)
 	}
-	if strings.Contains(view, "save anyway") {
+	if strings.Contains(view, "Save anyway") {
 		t.Fatalf("an invalid draft reached the confirmation:\n%s", view)
 	}
 	if saves != 0 {
@@ -160,14 +182,14 @@ func TestUntestedServicesNeedConfirmation(t *testing.T) {
 	s.draft.QBittorrentURL = "http://localhost:8085"
 	pressSettings(t, &s, svc, "ctrl+s")
 	view := settingsView(s, 120, 24)
-	if !strings.Contains(view, "qBittorrent untested") || !strings.Contains(view, "save anyway? y/n") {
+	if !strings.Contains(view, "Save anyway? y/n") || !strings.Contains(view, "untested: qBittorrent") {
 		t.Fatalf("no untested confirmation:\n%s", view)
 	}
 	if saves != 0 {
 		t.Fatal("Save ran before confirmation")
 	}
 	pressSettings(t, &s, svc, "n")
-	if strings.Contains(settingsView(s, 120, 24), "save anyway") {
+	if strings.Contains(settingsView(s, 120, 24), "Save anyway") {
 		t.Fatal("n left the prompt up")
 	}
 	if saves != 0 {
@@ -431,5 +453,155 @@ func TestSettingsHints(t *testing.T) {
 	}
 	if !s.consumesEsc() {
 		t.Fatal("esc during an edit belongs to the model")
+	}
+}
+
+// Enter and space both open the editor on text, secret, colour and key
+// rows; the secret editor still starts from an empty value; choices cycle.
+func TestSpaceOpensEditor(t *testing.T) {
+	cfg := config.Default()
+	cfg.SABnzbdAPIKey = "abcdef123456"
+	s := newSettings(cfg)
+	svc := Services{}
+	openAt := func(name string) {
+		t.Helper()
+		pressSettings(t, &s, svc, "space")
+		if s.editing == nil {
+			t.Fatalf("space did not open the %s editor", name)
+		}
+		pressSettings(t, &s, svc, "esc")
+	}
+	s.section, s.field = secDownloaders, 0
+	openAt("URL")
+	if s.draft.QBittorrentURL != "" {
+		t.Fatalf("cancelled URL = %q, want it restored", s.draft.QBittorrentURL)
+	}
+	s.section, s.field = secDownloaders, 6 // the stored API key
+	pressSettings(t, &s, svc, "space")
+	if s.editing == nil || s.draft.SABnzbdAPIKey != "" {
+		t.Fatalf("secret editor started from %q, want empty", s.draft.SABnzbdAPIKey)
+	}
+	if view := settingsView(s, 100, 20); strings.Contains(view, "abcdef") {
+		t.Fatalf("opening the secret editor leaked it:\n%s", view)
+	}
+	pressSettings(t, &s, svc, "esc")
+	if s.draft.SABnzbdAPIKey != "abcdef123456" {
+		t.Fatal("esc did not restore the secret")
+	}
+	s.section, s.field = secTheme, 0
+	openAt("colour")
+	s.section, s.field = secKeys, 0
+	openAt("key")
+	s.section, s.field = secDisplay, 0
+	pressSettings(t, &s, svc, "space")
+	if s.editing != nil {
+		t.Fatal("space opened an editor on a choice row")
+	}
+	if s.draft.CoverProtocol != config.CoverKitty {
+		t.Fatalf("space covers = %q, want kitty", s.draft.CoverProtocol)
+	}
+}
+
+// The save prompt leads with the question and wraps its service names onto
+// extra lines instead of clipping them.
+func TestSavePromptWraps(t *testing.T) {
+	svc := Services{Save: func(*config.Config) error { return nil }}
+	s := newSettings(config.Default())
+	s.draft.AbookURL = "https://abook.link/book/"
+	s.draft.BayURL = "https://audiobookbay.lu/"
+	s.draft.QBittorrentURL = "http://localhost:8085"
+	s.draft.SABnzbdURL = "http://localhost:9999"
+	s.draft.AudiobookshelfURL = "http://127.0.0.1:13378"
+	s.draft.AudiobookshelfAPIKey = "key"
+	pressSettings(t, &s, svc, "ctrl+s")
+	lines := s.view(80, 24, style{noColor: true})
+	view := strings.Join(lines, "\n")
+	if !strings.Contains(view, "Save anyway? y/n") {
+		t.Fatalf("question clipped:\n%s", view)
+	}
+	for _, name := range []string{"abook.link", "AudioBookBay", "qBittorrent", "SABnzbd", "Audiobookshelf"} {
+		if !strings.Contains(view, name) {
+			t.Fatalf("%s missing from the prompt:\n%s", name, view)
+		}
+	}
+	if len(lines) > 24 {
+		t.Fatalf("%d lines at 80x24", len(lines))
+	}
+	for _, l := range lines {
+		if got := cells(l); got > 80 {
+			t.Fatalf("%d cells in %q", got, l)
+		}
+	}
+	pressSettings(t, &s, svc, "n")
+	if strings.Contains(settingsView(s, 80, 24), "Save anyway") {
+		t.Fatal("n left the prompt up")
+	}
+}
+
+// While editing, the cursor stays visible at the tail of a long value.
+func TestEditTailVisible(t *testing.T) {
+	s := newSettings(config.Default())
+	s.draft.QBittorrentURL = strings.Repeat("x", 120)
+	s.section, s.field = secDownloaders, 0
+	pressSettings(t, &s, Services{}, "enter")
+	for _, w := range []int{60, 80, 100} {
+		lines := s.view(w, 20, style{noColor: true})
+		row := ""
+		for _, l := range lines {
+			if strings.Contains(l, "qBittorrent URL") {
+				row = l
+			}
+		}
+		if !strings.Contains(row, "█") {
+			t.Fatalf("cursor cut off at width %d: %q", w, row)
+		}
+		for _, l := range lines {
+			if got := cells(l); got > w {
+				t.Fatalf("%d cells at width %d in %q", got, w, l)
+			}
+		}
+	}
+}
+
+// Bracketed paste inserts into the focused field, opening its editor first;
+// line breaks are stripped and secrets stay hidden.
+func TestPasteIntoFields(t *testing.T) {
+	cfg := config.Default()
+	cfg.SABnzbdAPIKey = "abcdef123456"
+	s := newSettings(cfg)
+	svc := Services{}
+	s.section, s.field = secDownloaders, 6
+	s, _ = s.update(tea.PasteMsg{Content: "abc\r\n123\n"}, svc)
+	if s.editing == nil {
+		t.Fatal("paste did not open the editor")
+	}
+	if got := s.draft.SABnzbdAPIKey; got != "abc123" {
+		t.Fatalf("pasted secret = %q, want abc123", got)
+	}
+	pressSettings(t, &s, svc, "enter")
+	for _, w := range []int{80, 100, 140} {
+		view := settingsView(s, w, 20)
+		if strings.Contains(view, "abc123") || !strings.Contains(view, "set · 6 chars") {
+			t.Fatalf("pasted secret rendered at width %d:\n%s", w, view)
+		}
+	}
+	// Text fields take the paste appended, like typing.
+	s.section, s.field = secSources, 0
+	s, _ = s.update(tea.PasteMsg{Content: "https://abook.link/"}, svc)
+	if got := s.draft.AbookURL; got != "https://abook.link/" {
+		t.Fatalf("pasted URL = %q", got)
+	}
+	pressSettings(t, &s, svc, "enter")
+	// Choice rows and the section pane ignore pastes.
+	s.section, s.field = secDisplay, 0
+	s, _ = s.update(tea.PasteMsg{Content: "kitty"}, svc)
+	if s.editing != nil || s.draft.CoverProtocol != config.CoverAuto {
+		t.Fatal("paste edited a choice row")
+	}
+	s.listFocus = true
+	s.section, s.field = secSources, 1
+	s, _ = s.update(tea.PasteMsg{Content: "user"}, svc)
+	if s.editing != nil || s.draft.AbookUsername != "" {
+		t.Fatal("paste edited from the section pane")
 	}
 }

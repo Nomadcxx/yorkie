@@ -53,13 +53,35 @@ const (
 )
 
 // settingsEdit is an open field editor. before is the draft value to return
-// to on cancel; buf only holds text for deferred fields.
+// to on cancel; buf only holds text for deferred fields. A secret editor
+// always starts from an empty value and stays fresh until something is
+// typed, so committing an untouched one changes nothing.
 type settingsEdit struct {
 	f        *settingsField
 	ix       int
 	deferred bool
 	buf      string
 	before   string
+	fresh    bool // a secret editor nothing has been typed into
+}
+
+// current is the text the editor holds: the buffer of a deferred field,
+// otherwise the draft value, which typing writes to as it goes.
+func (e *settingsEdit) current(c *config.Config) string {
+	if e.deferred {
+		return e.buf
+	}
+	return e.f.value(c, e.ix)
+}
+
+// write puts text into the editor and marks a fresh secret as taken over.
+func (e *settingsEdit) write(c *config.Config, v string) {
+	if e.deferred {
+		e.buf = v
+		return
+	}
+	e.fresh = false
+	_ = e.f.store(c, e.ix, v)
 }
 
 // probeDoneMsg reports a finished service test; id drops superseded results.
@@ -75,13 +97,6 @@ type settingsSavedMsg struct {
 	cfg *config.Config
 	err error
 }
-
-// The column split of the settings screen.
-const (
-	settingsWide      = 100 // panels side by side from here
-	settingsListWidth = 22  // the section list
-	settingsStatusMax = 20  // test status column
-)
 
 // newSettings starts editing a copy of cfg.
 func newSettings(cfg *config.Config) settingsModel {
@@ -129,6 +144,8 @@ func (s settingsModel) update(msg tea.Msg, svc Services) (settingsModel, tea.Cmd
 		s.editing = nil
 		s.err = ""
 		return s, nil
+	case tea.PasteMsg:
+		return s.paste(msg.Content), nil
 	case tea.KeyPressMsg:
 		return s.key(msg, svc)
 	}
@@ -161,29 +178,21 @@ func (s settingsModel) key(msg tea.KeyPressMsg, svc Services) (settingsModel, te
 // editKey handles presses while a field editor is open.
 func (s settingsModel) editKey(msg tea.KeyPressMsg, key string) (settingsModel, tea.Cmd) {
 	e := s.editing
-	current := func() string {
-		if e.deferred {
-			return e.buf
-		}
-		return e.f.value(s.draft, e.ix)
-	}
-	write := func(v string) {
-		if e.deferred {
-			e.buf = v
-			return
-		}
-		_ = e.f.store(s.draft, e.ix, v)
-	}
+	current := e.current(s.draft)
+	write := func(v string) { e.write(s.draft, v) }
 	switch key {
 	case "enter":
 		if e.f.check != nil {
-			if err := e.f.check(current()); err != nil {
+			if err := e.f.check(current); err != nil {
 				s.err = err.Error()
 				return s, nil
 			}
 		}
-		if e.deferred {
+		switch {
+		case e.deferred:
 			_ = e.f.store(s.draft, e.ix, e.buf)
+		case e.fresh:
+			_ = e.f.store(s.draft, e.ix, e.before) // an untouched secret keeps its value
 		}
 		s.editing = nil
 		s.err = ""
@@ -194,22 +203,62 @@ func (s settingsModel) editKey(msg tea.KeyPressMsg, key string) (settingsModel, 
 		s.editing = nil
 		s.err = ""
 	case "backspace":
-		v := []rune(current())
+		v := []rune(current)
 		if len(v) > 0 {
 			write(string(v[:len(v)-1]))
 		}
 	case "ctrl+u":
 		write("")
 	default:
-		if ch := printable(msg, key); ch != "" && cells(current())+cells(ch) <= 120 {
-			write(current() + ch)
+		if ch := printable(msg, key); ch != "" && cells(current)+cells(ch) <= 120 {
+			write(current + ch)
 		}
 	}
 	return s, nil
 }
 
+// paste inserts bracketed-paste text into the open editor, opening one for
+// the focused field first, the way typing does. Line breaks are stripped;
+// a pasted secret stays hidden behind its length.
+func (s settingsModel) paste(text string) settingsModel {
+	text = strings.NewReplacer("\r", "", "\n", "").Replace(text)
+	if text == "" || s.confirming != confirmNone {
+		return s
+	}
+	if s.editing == nil {
+		if s.listFocus {
+			return s
+		}
+		rows := s.rows()
+		if s.field >= len(rows) {
+			return s
+		}
+		cur := rows[s.field]
+		if cur.f == nil || cur.list || cur.f.kind == fieldChoice {
+			return s
+		}
+		s.beginEdit(cur, "")
+		if s.editing == nil {
+			return s // a locked field
+		}
+	}
+	e := s.editing
+	v := e.current(s.draft)
+	for _, r := range text {
+		if cells(v)+cells(string(r)) > 120 {
+			break
+		}
+		v += string(r)
+	}
+	if v != e.current(s.draft) {
+		e.write(s.draft, v)
+	}
+	return s
+}
+
 // printable returns the text of a typing press, empty for navigation and
-// chords.
+// chords. Space is a command at rest but types inside an editor, where the
+// navigation cases never see it.
 func printable(msg tea.KeyPressMsg, key string) string {
 	switch key {
 	case "up", "down", "left", "right", "enter", "esc", "tab", "backspace", "delete":
@@ -264,7 +313,7 @@ func (s settingsModel) navKey(msg tea.KeyPressMsg, key string, svc Services) (se
 		case cur.list && key == "enter":
 			s.open = cur.ix
 			s.field = cur.ix + 1
-		case cur.f != nil && key == "enter":
+		case cur.f != nil:
 			s.beginEdit(cur, "")
 		}
 	case "t":
@@ -295,7 +344,7 @@ func (s settingsModel) navKey(msg tea.KeyPressMsg, key string, svc Services) (se
 			s.err = ""
 		}
 	default:
-		if ch := printable(msg, key); ch != "" && ch != " " && cur.f != nil && !cur.list && cur.f.kind != fieldChoice {
+		if ch := printable(msg, key); ch != "" && cur.f != nil && !cur.list && cur.f.kind != fieldChoice {
 			s.beginEdit(cur, ch)
 		}
 	}
@@ -317,8 +366,8 @@ func (s *settingsModel) cycleChoice(r settingsRow, forward bool) {
 }
 
 // beginEdit opens the editor for a field row, seeding it with the pressed
-// character. Secrets start from nothing so stored values never reach the
-// screen.
+// character. Secret editors always start from nothing, so stored values
+// never reach the screen and typing builds the new value.
 func (s *settingsModel) beginEdit(r settingsRow, ch string) {
 	f := r.f
 	if f.locked != nil && f.locked(s.draft, s.saved, r.ix) {
@@ -330,6 +379,7 @@ func (s *settingsModel) beginEdit(r settingsRow, ch string) {
 	case f.deferred:
 		e.buf = e.before + ch
 	case f.kind == fieldSecret:
+		e.fresh = ch == ""
 		_ = f.store(s.draft, r.ix, ch)
 	case ch != "":
 		_ = f.store(s.draft, r.ix, e.before+ch)
@@ -391,7 +441,7 @@ func (s settingsModel) testTarget(target string, svc Services) (settingsModel, t
 }
 
 // save validates the draft, then asks about services that changed without a
-// passing test.
+// passing test. The question leads so it survives a narrow terminal.
 func (s settingsModel) save(svc Services) (settingsModel, tea.Cmd) {
 	s.err = ""
 	if err := s.draft.Validate(); err != nil {
@@ -415,13 +465,13 @@ func (s settingsModel) save(svc Services) (settingsModel, tea.Cmd) {
 	if len(failed)+len(untested) > 0 {
 		var parts []string
 		if len(failed) > 0 {
-			parts = append(parts, strings.Join(failed, ", ")+" failed")
+			parts = append(parts, "failed: "+strings.Join(failed, ", "))
 		}
 		if len(untested) > 0 {
-			parts = append(parts, strings.Join(untested, ", ")+" untested")
+			parts = append(parts, "untested: "+strings.Join(untested, ", "))
 		}
 		s.confirming = confirmSave
-		s.confirmText = strings.Join(parts, ", ") + " — save anyway? y/n"
+		s.confirmText = "Save anyway? y/n — " + strings.Join(parts, "; ")
 		return s, nil
 	}
 	return s, s.doSave(svc)
@@ -475,52 +525,6 @@ func (s settingsModel) indexerLabelByName(name string) string {
 	return name
 }
 
-// settingsRow is one line of the form: a field, an indexer in the list, or
-// the empty-section placeholder.
-type settingsRow struct {
-	label  string
-	f      *settingsField
-	ix     int // indexer index, -1 for plain fields
-	list   bool
-	empty  bool
-	target string
-}
-
-// rows builds the form for the current section.
-func (s settingsModel) rows() []settingsRow {
-	if s.section != secIndexers {
-		out := make([]settingsRow, 0, len(settingsSections[s.section].fields))
-		for i := range settingsSections[s.section].fields {
-			f := &settingsSections[s.section].fields[i]
-			out = append(out, settingsRow{label: f.label, f: f, ix: -1, target: f.target})
-		}
-		return out
-	}
-	var out []settingsRow
-	for i, ix := range s.draft.Indexers {
-		target := indexerTarget + ix.Name
-		parts := []string{ixLabel(ix)}
-		if ix.Name != ix.Label {
-			parts = append(parts, ix.Name)
-		}
-		if ix.URL != "" {
-			parts = append(parts, ix.URL)
-		}
-		out = append(out, settingsRow{label: strings.Join(parts, " · "), ix: i, list: true, target: target})
-		if s.open != i {
-			continue
-		}
-		for j := range indexerFields {
-			f := &indexerFields[j]
-			out = append(out, settingsRow{label: "  " + f.label, f: f, ix: i, target: target})
-		}
-	}
-	if len(out) == 0 {
-		out = append(out, settingsRow{label: "no indexers · a adds one", ix: -1, empty: true})
-	}
-	return out
-}
-
 // hints is the footer line for the current state, for Task 12 to render.
 func (s settingsModel) hints() string {
 	switch {
@@ -547,220 +551,4 @@ func (s settingsModel) hints() string {
 func (s settingsModel) consumesEsc() bool {
 	return s.editing != nil || s.confirming != confirmNone || s.err != "" ||
 		(s.section == secIndexers && s.open >= 0 && !s.listFocus)
-}
-
-// view renders the screen in at most height lines of at most width cells.
-func (s settingsModel) view(width, height int, st style) []string {
-	if width < 12 {
-		width = 12
-	}
-	if height < 3 {
-		height = 3
-	}
-	note := s.note(st)
-	pane := height
-	if note != "" {
-		pane--
-	}
-	var out []string
-	if width >= settingsWide {
-		lw := settingsListWidth
-		rw := width - lw - 1
-		left := st.panel("Settings", s.listLines(lw-2, st), lw, pane, s.listFocus, st.p.list)
-		right := st.panel(settingsSections[s.section].name, s.formLines(rw-2, pane-2, st), rw, pane, !s.listFocus, st.p.details)
-		for i := range left {
-			out = append(out, left[i]+" "+right[i])
-		}
-	} else if s.listFocus {
-		out = st.panel("Settings", s.listLines(width-2, st), width, pane, true, st.p.list)
-	} else {
-		out = st.panel(settingsSections[s.section].name, s.formLines(width-2, pane-2, st), width, pane, true, st.p.details)
-	}
-	if note != "" {
-		out = append(out, fit(note, width))
-	}
-	if len(out) > height {
-		out = out[:height]
-	}
-	return out
-}
-
-// note is the line under the panels: a prompt first, then the last error.
-func (s settingsModel) note(st style) string {
-	switch s.confirming {
-	case confirmSave:
-		return st.warn(s.confirmText)
-	case confirmDelete:
-		return st.warn("Remove " + s.confirmText + "? y/n")
-	}
-	if s.err != "" {
-		return st.bad(s.err)
-	}
-	return ""
-}
-
-// listLines renders the section names.
-func (s settingsModel) listLines(width int, st style) []string {
-	var out []string
-	for i, sec := range settingsSections {
-		name := sec.name
-		if i == secIndexers && len(s.draft.Indexers) > 0 {
-			name += fmt.Sprintf(" %d", len(s.draft.Indexers))
-		}
-		if i == s.section {
-			out = append(out, st.accent("▸ ")+name)
-		} else {
-			out = append(out, "  "+name)
-		}
-	}
-	return out
-}
-
-// formLines renders the section's rows from the current scroll offset.
-func (s settingsModel) formLines(width, avail int, st style) []string {
-	if avail < 1 {
-		avail = 1
-	}
-	rows := s.rows()
-	if len(rows) > 0 && s.field >= len(rows) {
-		s.field = len(rows) - 1
-	}
-	labelW := 0
-	for _, r := range rows {
-		if r.f != nil {
-			labelW = max(labelW, cells(r.label))
-		}
-	}
-	labelW = min(labelW, max(width-12, 4))
-
-	var lines []string
-	cursorLine := 0
-	for i, r := range rows {
-		if i == s.field && !s.listFocus {
-			cursorLine = len(lines)
-		}
-		lines = append(lines, s.rowLine(r, i == s.field && !s.listFocus, labelW, width, st))
-		if res, bad := s.failedResult(r.target); bad {
-			lines = append(lines, st.bad(fit("    "+res.text, width)))
-		}
-	}
-	from := 0
-	if cursorLine >= avail {
-		from = cursorLine - avail + 1
-	}
-	if from > len(lines) {
-		from = len(lines)
-	}
-	return lines[from:]
-}
-
-// rowLine renders one form line: cursor, label, value and test status.
-func (s settingsModel) rowLine(r settingsRow, focused bool, labelW, width int, st style) string {
-	marker := "  "
-	if focused {
-		marker = st.accent("▸ ")
-	}
-	status, statusStyle := s.columnStatus(r.target, st)
-	// Indexer list and placeholder rows carry no field: the label is the
-	// whole line, so it uses the value slot with no label column.
-	label, value := r.label, ""
-	if r.f != nil {
-		value = s.rowValue(r, st)
-	}
-	if r.list || r.empty {
-		label = ""
-		value = oneLine.Replace(r.label)
-		if r.empty {
-			value = st.dim(value)
-		}
-	}
-	room := width - 2
-	pad := min(labelW, max(room-6, 4))
-	if label == "" {
-		pad = 0
-	}
-	valueW := room - pad - 1
-	if status != "" {
-		statusW := min(cells(status), settingsStatusMax)
-		if valueW-statusW-1 < 6 {
-			status = ""
-		} else {
-			valueW -= statusW + 1
-		}
-	}
-	if valueW < 4 {
-		valueW = 4
-	}
-	line := marker + fit(label, pad)
-	if label != "" {
-		line += " "
-	}
-	line += fit(value, valueW)
-	if status != "" {
-		line += " " + statusStyle(fit(status, min(cells(status), settingsStatusMax)))
-	}
-	return fit(line, width)
-}
-
-// rowValue renders the field's current state; secrets show a length only.
-func (s settingsModel) rowValue(r settingsRow, st style) string {
-	f := r.f
-	v := f.value(s.draft, r.ix)
-	if e := s.editing; e != nil && e.f == f && e.ix == r.ix {
-		if e.deferred {
-			v = e.buf
-		}
-		if f.kind == fieldSecret {
-			return st.accent(fmt.Sprintf("%d chars█", len([]rune(v))))
-		}
-		return st.accent(v + "█")
-	}
-	switch f.kind {
-	case fieldSecret:
-		if v == "" {
-			return st.dim("not set")
-		}
-		return fmt.Sprintf("set · %d chars", len([]rune(v)))
-	case fieldChoice:
-		return v
-	default:
-		if v == "" {
-			return st.dim("not set")
-		}
-		if f.locked != nil && f.locked(s.draft, s.saved, r.ix) {
-			return v + st.dim(" · stored")
-		}
-		return v
-	}
-}
-
-// columnStatus returns the short test state for a row's service.
-func (s settingsModel) columnStatus(target string, st style) (string, func(string) string) {
-	if target == "" {
-		return "", nil
-	}
-	if _, busy := s.pending[target]; busy {
-		return "testing…", st.warn
-	}
-	if res, bad := s.failedResult(target); bad {
-		return "failed", st.bad
-	} else if res.ok {
-		return "ok", st.good
-	}
-	return "untested", st.dim
-}
-
-// failedResult reports a fresh failing result, whose text earns its own line.
-func (s settingsModel) failedResult(target string) (probeResult, bool) {
-	if target == "" {
-		return probeResult{}, false
-	}
-	res, ok := s.results[target]
-	if !ok || res.tested == nil {
-		return probeResult{}, false
-	}
-	if serviceSnapshot(res.tested, target) != serviceSnapshot(s.draft, target) {
-		return probeResult{}, false
-	}
-	return res, !res.ok
 }
