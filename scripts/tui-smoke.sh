@@ -487,6 +487,7 @@ run_matrix() {
 	cap settings-f1
 	keys F1
 	sleep 0.3
+	cap settings-home
 	active_tab "F1 Home"
 
 	# L5. Tab moves focus on Home and Results and cycles the other screens;
