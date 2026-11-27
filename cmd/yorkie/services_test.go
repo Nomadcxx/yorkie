@@ -120,3 +120,37 @@ func TestSourceInfos(t *testing.T) {
 		t.Fatalf("sourceInfos = %+v, want %+v", got, want)
 	}
 }
+
+// theme.sources colours the built-ins and indexers without a colour of their
+// own; an indexer's colour key still wins over the theme, and every resolved
+// colour stays out of the rotation for the rest.
+func TestSourceInfosHonoursThemeSources(t *testing.T) {
+	cfg := &config.Config{
+		BayURL:   "https://bay.example",
+		AbookURL: "https://abook.example",
+		Theme: config.Theme{Sources: map[string]config.Colour{
+			"audiobookbay": "200",
+			"themed":       "190",
+			"own":          "191",
+			"rot":          "149",
+		}},
+		Indexers: []config.Indexer{
+			{Name: "themed", Label: "Themed", URL: "https://t.example", APIKey: "K", Categories: []int{3030}},
+			{Name: "own", Label: "Own", URL: "https://o.example", APIKey: "K", Categories: []int{3030}, Colour: "140"},
+			{Name: "rot", Label: "Rot", URL: "https://r.example", APIKey: "K", Categories: []int{3030}},
+			{Name: "bare", Label: "Bare", URL: "https://b.example", APIKey: "K", Categories: []int{3030}},
+		},
+	}
+	want := []tui.SourceInfo{
+		{Name: "audiobookbay", Label: "AudioBookBay", Short: "ABB", Colour: "200"},
+		{Name: "abooklink", Label: "abook.link", Short: "abook", Colour: "111"},
+		{Name: "themed", Label: "Themed", Short: "Themed", Colour: "190"},
+		{Name: "own", Label: "Own", Short: "Own", Colour: "140"},
+		{Name: "rot", Label: "Rot", Short: "Rot", Colour: "149"},
+		{Name: "bare", Label: "Bare", Short: "Bare", Colour: "117"},
+	}
+	got := sourceInfos(cfg)
+	if !slices.Equal(got, want) {
+		t.Fatalf("sourceInfos = %+v, want %+v", got, want)
+	}
+}

@@ -40,8 +40,10 @@ var sourceShort = map[string]string{"althub": "altHUB", "nzbgeek": "geek", "dogn
 // colourRotation cycles the colours given to indexers that have none.
 var colourRotation = []config.Colour{"185", "211", "149", "117", "209", "150", "183", "223"}
 
-// sourceInfos describes every configured source for the TUI. Indexers
-// without a colour take palette colours no other source uses.
+// sourceInfos describes every configured source for the TUI. Built-in
+// sources take their theme.sources colour or a built-in default; indexers
+// take their own colour, then theme.sources, then palette colours no other
+// source uses.
 func sourceInfos(cfg *config.Config) []tui.SourceInfo {
 	used := map[[3]uint8]bool{}
 	mark := func(c config.Colour) {
@@ -49,19 +51,32 @@ func sourceInfos(cfg *config.Config) []tui.SourceInfo {
 			used[rgb] = true
 		}
 	}
+	theme := func(name string, fallback config.Colour) config.Colour {
+		if c, ok := cfg.Theme.Sources[name]; ok && c != "" {
+			return c
+		}
+		return fallback
+	}
 	var infos []tui.SourceInfo
 	if cfg.BayURL != "" {
-		infos = append(infos, tui.SourceInfo{Name: "audiobookbay", Label: "AudioBookBay", Short: "ABB", Colour: "215"})
-		mark("215")
+		c := theme("audiobookbay", "215")
+		infos = append(infos, tui.SourceInfo{Name: "audiobookbay", Label: "AudioBookBay", Short: "ABB", Colour: c})
+		mark(c)
 	}
 	if cfg.AbookURL != "" {
-		infos = append(infos, tui.SourceInfo{Name: "abooklink", Label: "abook.link", Short: "abook", Colour: "111"})
-		mark("111")
+		c := theme("abooklink", "111")
+		infos = append(infos, tui.SourceInfo{Name: "abooklink", Label: "abook.link", Short: "abook", Colour: c})
+		mark(c)
 	}
 	for _, ix := range cfg.Indexers {
-		if ix.URL != "" {
-			mark(ix.Colour)
+		if ix.URL == "" {
+			continue
 		}
+		if ix.Colour != "" {
+			mark(ix.Colour)
+			continue
+		}
+		mark(theme(ix.Name, ""))
 	}
 	for i, ix := range cfg.Indexers {
 		if ix.URL == "" {
@@ -71,8 +86,11 @@ func sourceInfos(cfg *config.Config) []tui.SourceInfo {
 		if src.Short == "" && src.Label != "" {
 			src.Short = terminal.Truncate(src.Label, 6, "")
 		}
-		src.Colour = ix.Colour
-		if src.Colour == "" {
+		if ix.Colour != "" {
+			src.Colour = ix.Colour
+		} else if c, ok := cfg.Theme.Sources[ix.Name]; ok && c != "" {
+			src.Colour = c
+		} else {
 			src.Colour = pickColour(used, i)
 			mark(src.Colour)
 		}
