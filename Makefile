@@ -1,10 +1,11 @@
 PREFIX ?= $(HOME)/.local
 BINARY := bin/yorkie
+VERSION ?= dev
 
 .PHONY: build test race run verify install
 build:
 	mkdir -p bin
-	CGO_ENABLED=0 go build -buildvcs=false -trimpath -o "$(BINARY)" ./cmd/yorkie
+	CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags "-X main.version=$(VERSION)" -o "$(BINARY)" ./cmd/yorkie
 
 test:
 	CGO_ENABLED=0 go test -buildvcs=false -p 2 ./...

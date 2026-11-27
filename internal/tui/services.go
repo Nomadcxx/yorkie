@@ -6,6 +6,7 @@ import (
 	"image"
 	"net/url"
 	"os/exec"
+	"runtime"
 
 	"github.com/Nomadcxx/yorkie/internal/catalog"
 	"github.com/Nomadcxx/yorkie/internal/config"
@@ -57,14 +58,23 @@ type Services struct {
 	Open func(string) error
 }
 
+// opener names the desktop command that shows a URL on the given OS.
+func opener(goos string) string {
+	if goos == "darwin" {
+		return "open"
+	}
+	return "xdg-open"
+}
+
 // OpenURL hands an HTTP(S) URL to the desktop's default handler.
 func OpenURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return errors.New("not a web address")
 	}
-	if err := exec.Command("xdg-open", u.String()).Run(); err != nil {
-		return errors.New("xdg-open could not open the address")
+	command := opener(runtime.GOOS)
+	if err := exec.Command(command, u.String()).Run(); err != nil {
+		return errors.New(command + " could not open the address")
 	}
 	return nil
 }
