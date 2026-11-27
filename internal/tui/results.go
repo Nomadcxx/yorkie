@@ -232,10 +232,8 @@ type openedURLMsg struct{ err error }
 func (m App) updateResults(msg tea.KeyPressMsg) (App, tea.Cmd) {
 	r := &m.results
 	key := msg.String()
-	if key == "C" {
-		key = "c"
-	}
-	if e, ok := r.current(); ok && slices.Contains([]string{"enter", "d", "o", "c"}, key) {
+	action := m.keys.action(key)
+	if e, ok := r.current(); ok && (key == "enter" || action == "download" || action == "open_source" || action == "open_cover") {
 		// Acting on the cursor row makes it the selection, so a later
 		// snapshot cannot move the cursor away from what the user acted on.
 		r.selected = e.Key()
@@ -286,23 +284,26 @@ func (m App) updateResults(msg tea.KeyPressMsg) (App, tea.Cmd) {
 			return m, openCmd(m.ctx, m.svc.Catalog, e)
 		}
 		return m, nil
-	case "d":
-		return m.askDownload()
-	case "r":
-		return m.discover(r.query, r.categories)
-	case "o", "c":
-		e, ok := r.current()
-		target := e.SourceURL
-		if key == "c" {
-			target = e.CoverURL
-		}
-		if !ok || target == "" || m.svc.Open == nil {
-			return m.notify("Nothing to open")
-		}
-		open := m.svc.Open
-		return m, func() tea.Msg { return openedURLMsg{err: open(target)} }
 	default:
-		return m, nil
+		switch action {
+		case "download":
+			return m.askDownload()
+		case "refresh":
+			return m.discover(r.query, r.categories)
+		case "open_source", "open_cover":
+			e, ok := r.current()
+			target := e.SourceURL
+			if action == "open_cover" {
+				target = e.CoverURL
+			}
+			if !ok || target == "" || m.svc.Open == nil {
+				return m.notify("Nothing to open")
+			}
+			open := m.svc.Open
+			return m, func() tea.Msg { return openedURLMsg{err: open(target)} }
+		default:
+			return m, nil
+		}
 	}
 	return m.scheduleCover()
 }

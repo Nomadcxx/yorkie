@@ -36,6 +36,8 @@ type App struct {
 	noColor       bool
 	// pal is the palette rendered from the config theme and sources.
 	pal palette
+	// keys maps the configured key bindings to action names and back.
+	keys bindings
 
 	editing bool
 	input   string
@@ -55,8 +57,59 @@ type App struct {
 
 type toastExpiredMsg struct{ id int }
 
+// bindings indexes the rebindable keys of a configuration. It maps a pressed
+// key to the action it performs, and an action back to its key for hints.
+// Actions are the configuration's field names in snake case: "search",
+// "download", "open_source", "open_cover", "refresh", "pause", "resume",
+// "filter_backend", "filter_state" and "quit". Navigation, confirmation and
+// the function keys are fixed and never appear here.
+type bindings struct {
+	byAction map[string]string
+	byKey    map[string]string
+}
+
+// newBindings reads k. An unset key falls back to the default, mirroring
+// themePalette. When open_cover is a lower-case letter, its upper-case letter
+// also opens the cover, so "C" matches "c" by default.
+func newBindings(k config.Keys) bindings {
+	d := config.Default().Keys
+	b := bindings{byAction: make(map[string]string), byKey: make(map[string]string)}
+	for _, act := range []struct {
+		name     string
+		key      *string
+		fallback *string
+	}{
+		{"search", &k.Search, &d.Search}, {"download", &k.Download, &d.Download},
+		{"open_source", &k.OpenSource, &d.OpenSource}, {"open_cover", &k.OpenCover, &d.OpenCover},
+		{"refresh", &k.Refresh, &d.Refresh}, {"pause", &k.Pause, &d.Pause},
+		{"resume", &k.Resume, &d.Resume}, {"filter_backend", &k.FilterBackend, &d.FilterBackend},
+		{"filter_state", &k.FilterState, &d.FilterState}, {"quit", &k.Quit, &d.Quit},
+	} {
+		if *act.key == "" {
+			*act.key = *act.fallback
+		}
+		b.byAction[act.name] = *act.key
+		b.byKey[*act.key] = act.name
+	}
+	if up := k.CoverAlias(); up != "" {
+		b.byKey[up] = "open_cover"
+	}
+	return b
+}
+
+// action is the action a pressed key performs, or "" when the key does
+// nothing bound, including navigation and the fixed keys.
+func (b bindings) action(key string) string { return b.byKey[key] }
+
+// hint is an action's bound key before its hint label, as "x download".
+func (b bindings) hint(action, label string) string { return b.byAction[action] + " " + label }
+
 func NewApp(cfg *config.Config, noColor bool) App {
-	return App{config: cfg, ctx: context.Background(), width: 80, height: 24, noColor: noColor, pal: themePalette(cfg, nil), results: resultsModel{title: "No search yet"}}
+	var keys config.Keys
+	if cfg != nil {
+		keys = cfg.Keys
+	}
+	return App{config: cfg, ctx: context.Background(), width: 80, height: 24, noColor: noColor, pal: themePalette(cfg, nil), keys: newBindings(keys), results: resultsModel{title: "No search yet"}}
 }
 
 func (m App) WithServices(ctx context.Context, svc Services) App {
@@ -302,8 +355,6 @@ func (m App) key(msg tea.KeyPressMsg) (App, tea.Cmd) {
 		return m.answerControl(key)
 	}
 	switch key {
-	case "q":
-		return m.askQuit()
 	case "f1", "f2", "f3", "f4":
 		return m.show(slices.Index(tabKeys, key))
 	case "tab", "shift+tab":
@@ -316,7 +367,11 @@ func (m App) key(msg tea.KeyPressMsg) (App, tea.Cmd) {
 			return m.show((m.screen + 1) % len(tabs))
 		}
 		return m.show((m.screen + len(tabs) - 1) % len(tabs))
-	case "/":
+	}
+	switch m.keys.action(key) {
+	case "quit":
+		return m.askQuit()
+	case "search":
 		if m.screen != screenResults {
 			m.home.focus = focusSearch
 			return m.show(screenHome)
@@ -367,25 +422,25 @@ func (m App) hints() string {
 	case m.screen == screenHome && m.home.focus == focusSearch:
 		keys = []string{"type to search", "enter go", "tab next", "↓ categories", "ctrl+c quit"}
 	case m.screen == screenHome && m.home.focus < focusSearchButton:
-		keys = []string{"space tick", "enter browse", "tab next", "/ search", "q quit"}
+		keys = []string{"space tick", "enter browse", "tab next", m.keys.hint("search", "search"), m.keys.hint("quit", "quit")}
 	case m.screen == screenHome:
-		keys = []string{"enter go", "tab next", "/ search", "q quit"}
+		keys = []string{"enter go", "tab next", m.keys.hint("search", "search"), m.keys.hint("quit", "quit")}
 	case m.screen == screenResults && m.results.detail:
-		keys = []string{"↑↓ scroll", "d download", "esc back", "o source"}
+		keys = []string{"↑↓ scroll", m.keys.hint("download", "download"), "esc back", m.keys.hint("open_source", "source")}
 		if cover {
-			keys = append(keys, "c cover")
+			keys = append(keys, m.keys.hint("open_cover", "cover"))
 		}
 		keys = append(keys, "tab list")
 	case m.screen == screenResults:
-		keys = []string{"↑↓ move", "enter details", "d download", "/ search", "esc home", "r refresh", "o source"}
+		keys = []string{"↑↓ move", "enter details", m.keys.hint("download", "download"), m.keys.hint("search", "search"), "esc home", m.keys.hint("refresh", "refresh"), m.keys.hint("open_source", "source")}
 		if cover {
-			keys = append(keys, "c cover")
+			keys = append(keys, m.keys.hint("open_cover", "cover"))
 		}
 		keys = append(keys, "tab details")
 	case m.screen == screenDownloads:
-		keys = []string{"↑↓ move", "p pause", "u resume", "esc home", "b backend", "s state", "r refresh"}
+		keys = []string{"↑↓ move", m.keys.hint("pause", "pause"), m.keys.hint("resume", "resume"), "esc home", m.keys.hint("filter_backend", "backend"), m.keys.hint("filter_state", "state"), m.keys.hint("refresh", "refresh")}
 	default:
-		keys = []string{"esc home", "q quit"}
+		keys = []string{"esc home", m.keys.hint("quit", "quit")}
 	}
 	var shown []string
 	for _, k := range keys {

@@ -219,6 +219,7 @@ func TestValidationRules(t *testing.T) {
 		{"[theme]\naccent = \"300\"\n", "theme.accent"},
 		{"[keys]\ndownload = \"o\"\n", "keys.download"},
 		{"[keys]\nquit = \"y\"\n", "keys.quit"},
+		{"[keys]\nrefresh = \"C\"\n", "keys.refresh"},
 	}
 	for _, tt := range tests {
 		path := filepath.Join(dir, "config.toml")

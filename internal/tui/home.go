@@ -152,10 +152,13 @@ func (m App) updateHome(msg tea.KeyPressMsg) (App, tea.Cmd) {
 		if h.focus > focusSearch && h.focus < focusSearchButton {
 			h.ticked[h.focus-1] = !h.ticked[h.focus-1]
 		}
-	case "/":
-		h.focus = focusSearch
-	case "q":
-		return m.askQuit()
+	default:
+		switch m.keys.action(key) {
+		case "search":
+			h.focus = focusSearch
+		case "quit":
+			return m.askQuit()
+		}
 	}
 	return m, nil
 }

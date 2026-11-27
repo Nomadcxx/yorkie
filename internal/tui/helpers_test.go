@@ -108,8 +108,14 @@ type harness struct {
 }
 
 func newHarness(t *testing.T, width int, entries ...catalog.Entry) *harness {
+	return newHarnessKeys(t, width, config.Keys{}, entries...)
+}
+
+// newHarnessKeys is newHarness with a custom set of rebindable keys. An
+// empty Keys keeps the defaults.
+func newHarnessKeys(t *testing.T, width int, keys config.Keys, entries ...catalog.Entry) *harness {
 	h := &harness{t: t, catalog: &fakeCatalog{entries: entries, sources: map[string]catalog.SourceStatus{}}, dispatch: &fakeDispatcher{}, queue: &fakeQueue{}, control: &fakeControl{}}
-	app := NewApp(&config.Config{CoverProtocol: config.CoverNone, QBittorrentCategory: "AUDIOBOOK", SABnzbdCategory: "audio"}, true).WithServices(context.Background(), Services{
+	app := NewApp(&config.Config{CoverProtocol: config.CoverNone, QBittorrentCategory: "AUDIOBOOK", SABnzbdCategory: "audio", Keys: keys}, true).WithServices(context.Background(), Services{
 		Catalog: h.catalog, Dispatcher: h.dispatch, Queue: h.queue, Covers: noCovers{},
 		Controls: map[string]queue.Controller{"qbittorrent": h.control, "sabnzbd": h.control},
 		Open:     func(string) error { return nil },

@@ -117,6 +117,17 @@ type Keys struct {
 	Quit          string `toml:"quit"`
 }
 
+// CoverAlias is the upper-case spelling of a lower-case open_cover key: with
+// the default c, C opens the cover too. It is empty when open_cover binds
+// anything else. No other action may claim it.
+func (k Keys) CoverAlias() string {
+	r := []rune(k.OpenCover)
+	if len(r) != 1 || r[0] < 'a' || r[0] > 'z' {
+		return ""
+	}
+	return strings.ToUpper(k.OpenCover)
+}
+
 // FixedKeys can never be rebound: navigation, panel switching and the
 // confirmation of downloads and pause/resume.
 var FixedKeys = []string{
@@ -318,12 +329,15 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("theme.sources.%s %s", name, err)
 		}
 	}
+	alias := c.Keys.CoverAlias()
 	for i, b := range c.bindings() {
 		switch {
 		case b.key == "":
 			return fmt.Errorf("keys.%s must name a key", b.name)
 		case slices.Contains(FixedKeys, b.key):
 			return fmt.Errorf("keys.%s collides with a fixed key", b.name)
+		case alias != "" && b.name != "open_cover" && b.key == alias:
+			return fmt.Errorf("keys.%s collides with the upper-case alias of keys.open_cover", b.name)
 		}
 		for _, other := range c.bindings()[:i] {
 			if other.key == b.key {
