@@ -45,6 +45,10 @@ func TestParseAndRender(t *testing.T) {
 	if !strings.Contains(out, `viewBox="0 0 16 16"`) {
 		t.Errorf("viewBox missing or wrong in\n%s", out)
 	}
+	if !strings.Contains(out, `shape-rendering="crispEdges"`) {
+		t.Error("root svg lacks shape-rendering=\"crispEdges\"; " +
+			"anti-aliased abutting rects would show hairline seams")
+	}
 
 	dec := xml.NewDecoder(strings.NewReader(out))
 	for {

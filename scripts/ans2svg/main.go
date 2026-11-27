@@ -130,7 +130,11 @@ func render(grid [][]cell) string {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 %d %d\">\n",
+	// crispEdges disables anti-aliasing on the abutting rects, which otherwise
+	// leaves faint hairline seams at every cell and run boundary. The header
+	// declares no width/height and no background style: it scales to its
+	// container and stays transparent.
+	fmt.Fprintf(&b, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 %d %d\" shape-rendering=\"crispEdges\">\n",
 		cols*cellWidth, rows*cellHeight)
 	for y, row := range grid {
 		for x := 0; x < len(row); {
