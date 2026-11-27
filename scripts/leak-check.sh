@@ -2,10 +2,12 @@
 # Check the git index for secrets before a push. Needs bash 4 or later.
 #
 # Every secret value (passwords, API keys, tokens, cookies, usernames, library
-# IDs) of six or more characters in .env and .env.* is searched for literally,
-# both as written and with surrounding quotes and whitespace removed, and
-# key-shaped patterns are searched for too. Output names only files and the
-# key or pattern that matched, never a value. Paths listed in
+# IDs) of six or more characters in .env and .env.*, and every password,
+# api_key, username or library_id in the live config.toml under
+# $XDG_CONFIG_HOME/yorkie (default ~/.config/yorkie), is searched for
+# literally, both as written and with surrounding quotes and whitespace
+# removed, and key-shaped patterns are searched for too. Output names only
+# files and the key or pattern that matched, never a value. Paths listed in
 # scripts/leak-allow.txt (one per line) are exempt from the hex pattern only,
 # for test fixtures holding info-hashes and GUIDs. Exit status: 0 clean,
 # 1 found something, 2 the search itself failed.
@@ -57,6 +59,31 @@ for env in .env .env.*; do
 		check "value of $key ($env) appears" -F -f "$work/values" -- .
 	done <"$env"
 done
+
+# The live config.toml is checked the same way: it sits outside the
+# repository, but a committed fixture or note can still quote its secrets.
+config_toml=${XDG_CONFIG_HOME:-$HOME/.config}/yorkie/config.toml
+if [[ -f $config_toml ]]; then
+	while IFS= read -r line || [[ -n $line ]]; do
+		line=${line%$'\r'}
+		[[ $line =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_-]*)[[:space:]]*=(.*)$ ]] || continue
+		key=${BASH_REMATCH[1],,} raw=${BASH_REMATCH[2]}
+		case $key in
+		password | api_key | username | library_id) ;;
+		*) continue ;;
+		esac
+		value=$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' <<<"$raw")
+		if [[ $value =~ ^\"(.*)\"$ || $value =~ ^\'(.*)\'$ ]]; then
+			value=${BASH_REMATCH[1]}
+		fi
+		: >"$work/values"
+		for candidate in "$raw" "$value"; do
+			((${#candidate} >= 6)) && printf '%s\n' "$candidate" >>"$work/values"
+		done
+		[[ -s $work/values ]] || continue
+		check "value of $key (config.toml) appears" -F -f "$work/values" -- .
+	done <"$config_toml"
+fi
 
 allow=()
 if [[ -f scripts/leak-allow.txt ]]; then
