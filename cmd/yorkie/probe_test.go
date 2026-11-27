@@ -151,7 +151,9 @@ func TestProbeErrorsHideSecrets(t *testing.T) {
 	defer sab.Close()
 	qbit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprint(w, "login required for qbit-secret")
+		// Echo the login password back so a client that copies response
+		// bodies into its errors fails the assertions below.
+		fmt.Fprintf(w, "login required for %s", r.FormValue("password"))
 	}))
 	defer qbit.Close()
 	ix := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -178,6 +180,42 @@ func TestProbeErrorsHideSecrets(t *testing.T) {
 			t.Fatalf("probe %s = nil, want a failure", target)
 		}
 		for _, secret := range []string{sabKey, qbitPass, ixKey} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("probe %s error leaks %q: %v", target, secret, err)
+			}
+		}
+	}
+}
+
+// A refused connection wraps the full request URL — query parameters
+// included — into the standard error, and SABnzbd and indexers both carry
+// the API key there. Probing a closed port must not show the key either.
+func TestProbeTransportErrorsHideSecrets(t *testing.T) {
+	ctx := context.Background()
+	sabKey := "sab-secret-9k4"
+	ixKey := "idx-secret-5t7"
+
+	sab := httptest.NewServer(http.NotFoundHandler())
+	sabURL := sab.URL
+	sab.Close()
+	ix := httptest.NewServer(http.NotFoundHandler())
+	ixURL := ix.URL
+	ix.Close()
+
+	cfg := &config.Config{
+		SABnzbdURL:      sabURL,
+		SABnzbdAPIKey:   sabKey,
+		SABnzbdCategory: "audio",
+		Indexers: []config.Indexer{
+			{Name: "shut", URL: ixURL, APIKey: ixKey, Categories: []int{3030}},
+		},
+	}
+	for _, target := range []string{"sabnzbd", "indexer:shut"} {
+		err := probe(ctx, cfg, target)
+		if err == nil {
+			t.Fatalf("probe %s at a closed port = nil, want a failure", target)
+		}
+		for _, secret := range []string{sabKey, ixKey} {
 			if strings.Contains(err.Error(), secret) {
 				t.Errorf("probe %s error leaks %q: %v", target, secret, err)
 			}
