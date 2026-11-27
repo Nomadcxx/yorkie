@@ -15,7 +15,7 @@ func TestParseAndRender(t *testing.T) {
 	if len(grid[0]) != 2 {
 		t.Fatalf("parse returned %d cells, want 2", len(grid[0]))
 	}
-	want := []cell{{r: '█', fg: 33, bg: -1}, {r: '▓', fg: 33, bg: 45}}
+	want := []cell{{r: '█'}, {r: '▓'}}
 	for i, c := range want {
 		if grid[0][i] != c {
 			t.Errorf("cell %d = %+v, want %+v", i, grid[0][i], c)
@@ -24,13 +24,16 @@ func TestParseAndRender(t *testing.T) {
 
 	out := render(grid)
 
-	// One background rect for the ▓ cell's magenta background, nothing else.
-	if got := strings.Count(out, `fill="#b4469c"`); got != 1 {
-		t.Errorf("background rects = %d, want 1 in\n%s", got, out)
+	// Two white shapes: the full █ and the 0.75-opacity ▓. Nothing else is
+	// drawn; in particular the 45 background of the ▓ cell paints no rect.
+	if got := strings.Count(out, `<rect`); got != 2 {
+		t.Errorf("rects = %d, want 2 in\n%s", got, out)
 	}
-	// Two yellow foreground shapes: the full █ and the 0.75-opacity ▓.
-	if got := strings.Count(out, `fill="#e5b400"`); got != 2 {
-		t.Errorf("foreground shapes = %d, want 2 in\n%s", got, out)
+	if got := strings.Count(out, `fill="#ffffff"`); got != 2 {
+		t.Errorf("white shapes = %d, want 2 in\n%s", got, out)
+	}
+	if got := strings.Count(out, `fill="`); got != strings.Count(out, `fill="#ffffff"`) {
+		t.Error("output contains a non-white fill")
 	}
 	if got := strings.Count(out, `fill-opacity="0.75"`); got != 1 {
 		t.Errorf("0.75-opacity shapes = %d, want 1 in\n%s", got, out)
@@ -45,9 +48,10 @@ func TestParseAndRender(t *testing.T) {
 	if !strings.Contains(out, `viewBox="0 0 16 16"`) {
 		t.Errorf("viewBox missing or wrong in\n%s", out)
 	}
-	if !strings.Contains(out, `shape-rendering="crispEdges"`) {
-		t.Error("root svg lacks shape-rendering=\"crispEdges\"; " +
-			"anti-aliased abutting rects would show hairline seams")
+	// crispEdges belongs on the root svg element, where it inherits to rects.
+	tag, _, _ := strings.Cut(out, ">")
+	if !strings.HasPrefix(out, "<svg ") || !strings.Contains(tag, `shape-rendering="crispEdges"`) {
+		t.Errorf("root svg tag lacks shape-rendering=\"crispEdges\"; opening tag was %q", tag)
 	}
 
 	dec := xml.NewDecoder(strings.NewReader(out))
