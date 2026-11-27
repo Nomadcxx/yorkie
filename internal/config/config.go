@@ -1,7 +1,6 @@
 package config
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -57,7 +56,7 @@ func DefaultPath() (string, error) {
 	if !filepath.IsAbs(dir) {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", errors.New("cannot determine the user configuration directory; specify --env-file")
+			return "", errors.New("cannot determine the user configuration directory; specify --config")
 		}
 		dir = filepath.Join(home, ".config")
 	}
@@ -66,13 +65,19 @@ func DefaultPath() (string, error) {
 
 // Load reads config.toml, applies the environment overrides and validates the
 // result. An empty path uses DefaultPath; a missing default file gives Default
-// with Exists false.
+// with Exists false, unless the config directory still holds only a pre-TOML
+// .env, which is migrated once.
 func Load(p string) (*Config, error) {
 	explicit := p != ""
 	if !explicit {
 		var err error
 		if p, err = DefaultPath(); err != nil {
 			return nil, err
+		}
+		if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+			if env := filepath.Join(filepath.Dir(p), ".env"); isRegular(env) {
+				return Migrate(env, p)
+			}
 		}
 	}
 	var file fileConfig
@@ -100,23 +105,32 @@ func Load(p string) (*Config, error) {
 		}
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
+	if err := derivedPaths(cfg, p, found); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// derivedPaths records where the configuration lives and the storage
+// locations its readers compute from the XDG directories.
+func derivedPaths(cfg *Config, p string, found bool) error {
 	dataDir := os.Getenv("XDG_DATA_HOME")
 	if !filepath.IsAbs(dataDir) {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return nil, errors.New("cannot determine the user data directory")
+			return errors.New("cannot determine the user data directory")
 		}
 		dataDir = filepath.Join(home, ".local", "share")
 	}
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
-		return nil, errors.New("cannot determine the user cache directory")
+		return errors.New("cannot determine the user cache directory")
 	}
 	cfg.Path = p
 	cfg.Exists = found
 	cfg.DatabasePath = filepath.Join(dataDir, "yorkie", "yorkie.db")
 	cfg.CoverCache = filepath.Join(cacheDir, "yorkie", "covers")
-	return cfg, nil
+	return nil
 }
 
 // fileError is the shape of every load failure the config file causes: the
@@ -257,68 +271,6 @@ func (c *Config) normalise() {
 			ix.Categories = slices.Clone(defaultCategories)
 		}
 	}
-}
-
-func parseEnv(data string) (map[string]string, error) {
-	values := make(map[string]string)
-	scan := bufio.NewScanner(strings.NewReader(data))
-	for line := 1; scan.Scan(); line++ {
-		raw := strings.TrimLeft(scan.Text(), " \t")
-		if raw == "" || strings.HasPrefix(raw, "#") {
-			continue
-		}
-		key, value, ok := strings.Cut(raw, "=")
-		key = strings.TrimSpace(key)
-		if !ok || !slices.Contains(keys, key) {
-			return nil, fmt.Errorf("unsupported configuration at line %d", line)
-		}
-		if _, ok := values[key]; ok {
-			return nil, fmt.Errorf("duplicate configuration key at line %d", line)
-		}
-		if strings.ContainsRune(value, 0) {
-			return nil, fmt.Errorf("invalid configuration value at line %d", line)
-		}
-		values[key] = value
-	}
-	if scan.Err() != nil {
-		return nil, errors.New("configuration line is too long")
-	}
-	return values, nil
-}
-
-// decode maps a parsed .env onto a fresh Default; the rules are Validate's.
-// Task 5 keeps this for migrating old files, which carry no indexer entries
-// beyond the three preset ones.
-func decode(v map[string]string) (*Config, error) {
-	cfg := Default()
-	cfg.AbookURL, cfg.AbookUsername, cfg.AbookPassword = v["ABOOKLINK_URL"], v["ABOOKLINK_USERNAME"], v["ABOOKLINK_PASSWORD"]
-	cfg.BayURL, cfg.BayUsername, cfg.BayPassword = v["AUDIOBOOKBAY_URL"], v["AUDIOBOOKBAY_USERNAME"], v["AUDIOBOOKBAY_PASSWORD"]
-	cfg.QBittorrentURL, cfg.QBittorrentUsername, cfg.QBittorrentPassword = v["QBITTORRENT_URL"], v["QBITTORRENT_USERNAME"], v["QBITTORRENT_PASSWORD"]
-	cfg.SABnzbdURL, cfg.SABnzbdAPIKey, cfg.SABnzbdUsername, cfg.SABnzbdPassword = v["SABNZBD_URL"], v["SABNZBD_API_KEY"], v["SABNZBD_USERNAME"], v["SABNZBD_PASSWORD"]
-	cfg.AudiobookshelfURL, cfg.AudiobookshelfAPIKey, cfg.AudiobookshelfLibraryID = v["AUDIOBOOKSHELF_URL"], v["AUDIOBOOKSHELF_API_KEY"], v["AUDIOBOOKSHELF_LIBRARY_ID"]
-	if category := v["QBITTORRENT_CATEGORY"]; category != "" {
-		cfg.QBittorrentCategory = category
-	}
-	if category := v["SABNZBD_CATEGORY"]; category != "" {
-		cfg.SABnzbdCategory = category
-	}
-	cfg.QBittorrentPathRoot, cfg.SABnzbdPathRoot, cfg.AudiobookshelfPathRoot = v["QBITTORRENT_PATH_ROOT"], v["SABNZBD_PATH_ROOT"], v["AUDIOBOOKSHELF_PATH_ROOT"]
-	if protocol := CoverProtocol(v["YORKIE_COVER_PROTOCOL"]); protocol != "" {
-		cfg.CoverProtocol = protocol
-	}
-	for _, preset := range indexerEnv {
-		if v[preset.urlKey] == "" && v[preset.keyKey] == "" {
-			continue
-		}
-		cfg.Indexers = append(cfg.Indexers, Indexer{
-			Name: preset.name, Label: preset.label, URL: v[preset.urlKey], APIKey: v[preset.keyKey],
-			Categories: slices.Clone(defaultCategories), Colour: preset.colour,
-		})
-	}
-	if err := cfg.Validate(); err != nil {
-		return nil, err
-	}
-	return cfg, nil
 }
 
 func (c *Config) Redacted() string {

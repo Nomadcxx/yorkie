@@ -1,12 +1,18 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// legacyEnvFixture is the labelled unprefixed layout shipped before
+// KEY=value files: sections pick the service, URL/user/pass/API/category are
+// its fields, and anything Audiobookshelf does not use is dropped.
+const legacyEnvFixture = "SOURCES:\nAudioBookBay:\nURL=https://bay.invalid\n\nabook.link:\nURL=https://forum.invalid/book\nuser=book\npass=forum#literal\n\nSERVERS:\nAudiobookshelf:\nURL=https://shelf.invalid\nAPI=shelf-secret\nuser=legacy-shelf-user\npass=legacy-shelf-password\n\nSABnzbd:\nURL=https://news.invalid\nAPI=api-secret\nuser=proxy\npass=proxy#$literal\ncategory=audio-test\n\nqBittorrent:\nURL=https://qbit.invalid\n"
 
 // clearEnv removes every environment override so a test sees only the file.
 func clearEnv(t *testing.T) {
@@ -349,6 +355,18 @@ func TestDefaultPathIgnoresLibraryOnDarwin(t *testing.T) {
 	}
 }
 
+func TestDefaultPathErrorPointsAtConfigFlag(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+	_, err := DefaultPath()
+	if err == nil {
+		t.Fatal("DefaultPath accepted a homeless environment")
+	}
+	if !strings.Contains(err.Error(), "--config") || strings.Contains(err.Error(), "--env-file") {
+		t.Errorf("error should point at --config: %v", err)
+	}
+}
+
 func TestColourRGB(t *testing.T) {
 	for _, tt := range []struct {
 		colour Colour
@@ -403,56 +421,24 @@ func TestConfiguration(t *testing.T) {
 	}
 
 	path := filepath.Join(dir, ".env")
-	original := "SOURCES:\nAudioBookBay:\nURL=https://bay.invalid\n\nabook.link:\nURL=https://forum.invalid/book\nuser=book\npass=forum#literal\n\nSERVERS:\nAudiobookshelf:\nURL=https://shelf.invalid\nAPI=shelf-secret\nuser=legacy-shelf-user\npass=legacy-shelf-password\n\nSABnzbd:\nURL=https://news.invalid\nAPI=api-secret\nuser=proxy\npass=proxy#$literal\ncategory=audio-test\n\nqBittorrent:\nURL=https://qbit.invalid\n"
-	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(legacyEnvFixture), 0600); err != nil {
 		t.Fatal(err)
 	}
-	backup := path + ".pre-yorkie.bak"
-	if err := os.WriteFile(backup, []byte("different"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := MigrateFile(path); err == nil {
-		t.Fatal("migration accepted a conflicting backup")
-	}
-	if got, err := os.ReadFile(path); err != nil || string(got) != original {
-		t.Fatal("migration changed original despite a conflicting backup")
-	}
-	if err := os.Remove(backup); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		if err := MigrateFile(path); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got, err := os.ReadFile(backup); err != nil || string(got) != original {
-		t.Fatal("backup did not preserve the input")
-	}
-	for _, file := range []string{path, backup} {
-		if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0600 {
-			t.Fatal("configuration and backup must be owner-only")
-		}
-	}
-	migrated, err := os.ReadFile(path)
+	cfg, err = LoadEnv(path)
 	if err != nil {
 		t.Fatal(err)
-	}
-	values, err := parseEnv(string(migrated))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg, err = decode(values)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(migrated), "legacy-shelf-") {
-		t.Fatal("unexpected Audiobookshelf configuration")
 	}
 	if cfg.AudiobookshelfURL != "https://shelf.invalid" || cfg.AudiobookshelfAPIKey != "shelf-secret" {
-		t.Fatal("migration did not preserve Audiobookshelf API configuration")
+		t.Fatal("the legacy Audiobookshelf API configuration was lost")
 	}
-	if cfg.AbookPassword != "forum#literal" || cfg.SABnzbdPassword != "proxy#$literal" || cfg.SABnzbdAPIKey != "api-secret" {
+	if cfg.AbookURL != "https://forum.invalid/book" || cfg.BayURL != "https://bay.invalid" || cfg.QBittorrentURL != "https://qbit.invalid" {
+		t.Fatal("legacy service URLs changed")
+	}
+	if cfg.AbookPassword != "forum#literal" || cfg.SABnzbdPassword != "proxy#$literal" || cfg.SABnzbdAPIKey != "api-secret" || cfg.SABnzbdCategory != "audio-test" {
 		t.Fatal("credential values changed")
+	}
+	if len(cfg.Indexers) != 0 {
+		t.Fatal("a legacy file without indexer sections grew indexers")
 	}
 
 	tomlPath := filepath.Join(dir, "config.toml")
@@ -492,8 +478,26 @@ func TestConfiguration(t *testing.T) {
 	}
 }
 
+// envLoad writes values to a private .env file and reads it back.
+func envLoad(t *testing.T, values map[string]string) (*Config, error) {
+	t.Helper()
+	var body strings.Builder
+	for _, key := range keys {
+		if value, ok := values[key]; ok {
+			fmt.Fprintf(&body, "%s=%s\n", key, value)
+		}
+	}
+	path := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(path, []byte(body.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return LoadEnv(path)
+}
+
 func TestIndexerConfiguration(t *testing.T) {
-	cfg, err := decode(map[string]string{
+	dir := t.TempDir()
+	testEnv(t, dir)
+	cfg, err := envLoad(t, map[string]string{
 		"ALTHUB_URL": "https://api.althub.co.za", "ALTHUB_API_KEY": "k1",
 		"NZBGEEK_URL": "https://api.nzbgeek.info", "NZBGEEK_API_KEY": "k2",
 		"DOGNZB_URL": "https://api.dognzb.cr", "DOGNZB_API_KEY": "k3",
@@ -518,14 +522,25 @@ func TestIndexerConfiguration(t *testing.T) {
 	for _, bad := range []struct {
 		name   string
 		values map[string]string
+		wants  []string
 	}{
-		{"althub without api key", map[string]string{"ALTHUB_URL": "https://api.althub.co.za"}},
-		{"nzbgeek without url", map[string]string{"NZBGEEK_API_KEY": "k2"}},
-		{"dognzb without api key", map[string]string{"DOGNZB_URL": "https://api.dognzb.cr"}},
-		{"nzbgeek url carries the key", map[string]string{"NZBGEEK_URL": "https://api.nzbgeek.info/api?apikey=k2", "NZBGEEK_API_KEY": "k2"}},
+		{"althub without api key", map[string]string{"ALTHUB_URL": "https://api.althub.co.za"}, []string{"ALTHUB_URL", "ALTHUB_API_KEY"}},
+		{"nzbgeek without url", map[string]string{"NZBGEEK_API_KEY": "k2"}, []string{"NZBGEEK_URL", "NZBGEEK_API_KEY"}},
+		{"dognzb without api key", map[string]string{"DOGNZB_URL": "https://api.dognzb.cr"}, []string{"DOGNZB_URL", "DOGNZB_API_KEY"}},
+		{"nzbgeek url carries the key", map[string]string{"NZBGEEK_URL": "https://api.nzbgeek.info/api?apikey=k2", "NZBGEEK_API_KEY": "k2"}, []string{"NZBGEEK_URL"}},
 	} {
-		if _, err := decode(bad.values); err == nil {
+		_, err := envLoad(t, bad.values)
+		if err == nil {
 			t.Errorf("%s: accepted", bad.name)
+			continue
+		}
+		for _, name := range bad.wants {
+			if !strings.Contains(err.Error(), name) {
+				t.Errorf("%s: error does not name %s: %v", bad.name, name, err)
+			}
+		}
+		if strings.Contains(err.Error(), "k2") {
+			t.Errorf("%s: error exposed a value: %v", bad.name, err)
 		}
 	}
 }

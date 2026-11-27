@@ -6,100 +6,134 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"path"
+	"regexp"
+	"slices"
 	"strings"
+	"time"
 )
 
-// MigrateFile converts the labeled workspace file after backing up the original.
-func MigrateFile(path string) error {
-	info, err := os.Lstat(path)
+// LoadEnv reads the .env file at path, in today's prefixed form or the older
+// labelled one, and returns the configuration it describes. The file is only
+// read: LoadEnv never changes its bytes, its mode or its modification time.
+// Process environment variables override the file, as they do for Load.
+// Errors name the path and the variables involved, never a value.
+func LoadEnv(p string) (*Config, error) {
+	data, err := os.ReadFile(p)
 	if err != nil {
-		return fmt.Errorf("inspect configuration: %w", err)
+		return nil, fmt.Errorf("read %s: %w", p, err)
 	}
-	if !info.Mode().IsRegular() {
-		return errors.New("migration requires a regular configuration file")
-	}
-	original, err := os.ReadFile(path)
+	values, err := envValues(data)
 	if err != nil {
-		return fmt.Errorf("read configuration: %w", err)
+		return nil, fmt.Errorf("%s: %w", p, err)
 	}
-	if values, err := parseEnv(string(original)); err == nil && len(values) != 0 {
-		if _, err := decode(values); err != nil {
-			return err
-		}
-		return os.Chmod(path, 0600)
-	}
-
-	migrated, err := migrateLegacy(original)
-	if err != nil {
-		return err
-	}
-	dir := filepath.Dir(path)
-	replacement, err := writePrivate(dir, filepath.Base(path), migrated)
-	if err != nil {
-		return fmt.Errorf("stage configuration: %w", err)
-	}
-	defer os.Remove(replacement)
-
-	oldCopy, err := writePrivate(dir, filepath.Base(path), original)
-	if err != nil {
-		return fmt.Errorf("stage configuration backup: %w", err)
-	}
-	defer os.Remove(oldCopy)
-	backup := path + ".pre-yorkie.bak"
-	if err := os.Link(oldCopy, backup); err != nil {
-		if !errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("create configuration backup: %w", err)
-		}
-		backupInfo, err := os.Lstat(backup)
-		if err != nil || !backupInfo.Mode().IsRegular() || backupInfo.Mode().Perm() != 0600 {
-			return errors.New("existing configuration backup must be a private regular file")
-		}
-		previous, err := os.ReadFile(backup)
-		if err != nil || !bytes.Equal(previous, original) {
-			return errors.New("existing configuration backup differs from the source file")
+	for _, key := range keys {
+		if value, ok := os.LookupEnv(key); ok {
+			values[key] = value
 		}
 	}
-	folder, err := os.Open(dir)
+	cfg, err := decode(values)
 	if err != nil {
-		return fmt.Errorf("open configuration directory: %w", err)
+		return nil, fmt.Errorf("%s: %w", p, err)
 	}
-	defer folder.Close()
-	if err := folder.Sync(); err != nil {
-		return fmt.Errorf("sync configuration backup: %w", err)
+	if err := derivedPaths(cfg, p, true); err != nil {
+		return nil, err
 	}
-	current, err := os.Lstat(path)
-	if err != nil || !os.SameFile(info, current) || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
-		return errors.New("configuration changed during migration")
-	}
-	if err := os.Rename(replacement, path); err != nil {
-		return fmt.Errorf("replace configuration: %w", err)
-	}
-	return folder.Sync()
+	return cfg, nil
 }
 
-// writePrivate stages data in a hidden temporary file next to the file named
-// base, and returns its path. CreateTemp makes it at mode 600.
-func writePrivate(dir, base string, data []byte) (string, error) {
-	if !strings.HasPrefix(base, ".") {
-		base = "." + base
+// Migrate reads the .env file at envPath, writes it as config.toml at
+// configPath through Save, and renames the source to
+// <envPath>.migrated-<YYYYMMDDHHMMSS> at mode 600, so nothing is lost when
+// the conversion comes out differently than the file looked. An existing
+// configPath is refused: Migrate never replaces a configuration by surprise.
+// The returned Config is the one loaded back from configPath.
+func Migrate(envPath, configPath string) (*Config, error) {
+	if _, err := os.Stat(configPath); err == nil {
+		return nil, fmt.Errorf("%s: config.toml already exists", configPath)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%s: inspect configuration: %w", configPath, err)
 	}
-	file, err := os.CreateTemp(dir, base+".*.tmp")
+	cfg, err := LoadEnv(envPath)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	_, err = file.Write(data)
+	cfg.Path = configPath
+	if err := Save(cfg); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(envPath, 0600); err != nil {
+		return nil, fmt.Errorf("%s: secure the migration source: %w", envPath, err)
+	}
+	kept := envPath + ".migrated-" + time.Now().Format("20060102150405")
+	if err := os.Rename(envPath, kept); err != nil {
+		return nil, fmt.Errorf("%s: rename the migration source: %w", envPath, err)
+	}
+	return Load(configPath)
+}
+
+// isRegular reports whether path names an ordinary file.
+func isRegular(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// envKeyShape matches a plausible variable name. An unsupported line carries
+// its name into the error only when the text before the = has that shape, so
+// a pasted secret on a line of its own is never echoed back.
+var envKeyShape = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+func parseEnv(data string) (map[string]string, error) {
+	values := make(map[string]string)
+	scan := bufio.NewScanner(strings.NewReader(data))
+	for line := 1; scan.Scan(); line++ {
+		raw := strings.TrimLeft(scan.Text(), " \t")
+		if raw == "" || strings.HasPrefix(raw, "#") {
+			continue
+		}
+		key, value, ok := strings.Cut(raw, "=")
+		key = strings.TrimSpace(key)
+		if !ok || !slices.Contains(keys, key) {
+			if ok && envKeyShape.MatchString(key) {
+				return nil, fmt.Errorf("unsupported configuration key %s at line %d", key, line)
+			}
+			return nil, fmt.Errorf("unsupported configuration at line %d", line)
+		}
+		if _, ok := values[key]; ok {
+			return nil, fmt.Errorf("duplicate configuration key at line %d", line)
+		}
+		if strings.ContainsRune(value, 0) {
+			return nil, fmt.Errorf("invalid configuration value at line %d", line)
+		}
+		values[key] = value
+	}
+	if scan.Err() != nil {
+		return nil, errors.New("configuration line is too long")
+	}
+	return values, nil
+}
+
+// envValues maps a .env file's bytes to its variables: the literal KEY=value
+// form first, then the older labelled layout when that does not parse.
+func envValues(data []byte) (map[string]string, error) {
+	values, err := parseEnv(string(data))
 	if err == nil {
-		err = file.Sync()
+		return values, nil
 	}
-	if err := errors.Join(err, file.Close()); err != nil {
-		os.Remove(file.Name())
-		return "", err
+	converted, legacyErr := migrateLegacy(data)
+	if legacyErr != nil {
+		// The prefixed complaint is the better diagnosis: it can name the
+		// variable the file got wrong, where the legacy one cannot.
+		return nil, err
 	}
-	return file.Name(), nil
+	return converted, nil
 }
 
-func migrateLegacy(data []byte) ([]byte, error) {
+// migrateLegacy translates the labelled pre-.env layout into its variables:
+// section headers pick the service, and URL/user/pass/API/category are its
+// fields. Audiobookshelf only reads URL and API, so the legacy credentials
+// under it are dropped.
+func migrateLegacy(data []byte) (map[string]string, error) {
 	var output strings.Builder
 	var service string
 	scan := bufio.NewScanner(bytes.NewReader(data))
@@ -148,8 +182,97 @@ func migrateLegacy(data []byte) ([]byte, error) {
 	if len(values) == 0 {
 		return nil, errors.New("legacy configuration contains no Yorkie services")
 	}
-	if _, err := decode(values); err != nil {
+	return values, nil
+}
+
+// decode maps a parsed .env onto a fresh Default. Its errors name the
+// variables, so the file can be fixed without guessing which field a rule
+// refers to; Validate still checks the result it stands for.
+func decode(v map[string]string) (*Config, error) {
+	for _, e := range []struct{ variable, value string }{
+		{"ABOOKLINK_URL", v["ABOOKLINK_URL"]}, {"AUDIOBOOKBAY_URL", v["AUDIOBOOKBAY_URL"]},
+		{"QBITTORRENT_URL", v["QBITTORRENT_URL"]}, {"SABNZBD_URL", v["SABNZBD_URL"]},
+		{"AUDIOBOOKSHELF_URL", v["AUDIOBOOKSHELF_URL"]},
+		{"ALTHUB_URL", v["ALTHUB_URL"]}, {"NZBGEEK_URL", v["NZBGEEK_URL"]}, {"DOGNZB_URL", v["DOGNZB_URL"]},
+	} {
+		if err := checkEndpoint(e.value); err != nil {
+			return nil, fmt.Errorf("%s %s", e.variable, err)
+		}
+	}
+	for _, service := range []string{"ABOOKLINK", "AUDIOBOOKBAY", "QBITTORRENT", "SABNZBD"} {
+		if (v[service+"_USERNAME"] == "") != (v[service+"_PASSWORD"] == "") {
+			return nil, fmt.Errorf("%s requires both username and password when using credentials", service)
+		}
+	}
+	for _, pair := range []struct{ urlKey, keyKey string }{
+		{"AUDIOBOOKSHELF_URL", "AUDIOBOOKSHELF_API_KEY"},
+		{"ALTHUB_URL", "ALTHUB_API_KEY"}, {"NZBGEEK_URL", "NZBGEEK_API_KEY"}, {"DOGNZB_URL", "DOGNZB_API_KEY"},
+	} {
+		if (v[pair.urlKey] == "") != (v[pair.keyKey] == "") {
+			return nil, fmt.Errorf("%s and %s must be set together", pair.urlKey, pair.keyKey)
+		}
+	}
+	for _, key := range []string{"QBITTORRENT_PATH_ROOT", "SABNZBD_PATH_ROOT", "AUDIOBOOKSHELF_PATH_ROOT"} {
+		if value := v[key]; value != "" && !path.IsAbs(value) {
+			return nil, fmt.Errorf("%s must be an absolute server-side path", key)
+		}
+	}
+	if (v["QBITTORRENT_PATH_ROOT"] != "" || v["SABNZBD_PATH_ROOT"] != "") && v["AUDIOBOOKSHELF_PATH_ROOT"] == "" {
+		return nil, errors.New("path translation requires AUDIOBOOKSHELF_PATH_ROOT")
+	}
+	switch protocol := CoverProtocol(v["YORKIE_COVER_PROTOCOL"]); protocol {
+	case "", CoverAuto, CoverKitty, CoverNone:
+	default:
+		return nil, errors.New("YORKIE_COVER_PROTOCOL must be auto, kitty, or none")
+	}
+	cfg := Default()
+	cfg.AbookURL, cfg.AbookUsername, cfg.AbookPassword = v["ABOOKLINK_URL"], v["ABOOKLINK_USERNAME"], v["ABOOKLINK_PASSWORD"]
+	cfg.BayURL, cfg.BayUsername, cfg.BayPassword = v["AUDIOBOOKBAY_URL"], v["AUDIOBOOKBAY_USERNAME"], v["AUDIOBOOKBAY_PASSWORD"]
+	cfg.QBittorrentURL, cfg.QBittorrentUsername, cfg.QBittorrentPassword = v["QBITTORRENT_URL"], v["QBITTORRENT_USERNAME"], v["QBITTORRENT_PASSWORD"]
+	cfg.SABnzbdURL, cfg.SABnzbdAPIKey, cfg.SABnzbdUsername, cfg.SABnzbdPassword = v["SABNZBD_URL"], v["SABNZBD_API_KEY"], v["SABNZBD_USERNAME"], v["SABNZBD_PASSWORD"]
+	cfg.AudiobookshelfURL, cfg.AudiobookshelfAPIKey, cfg.AudiobookshelfLibraryID = v["AUDIOBOOKSHELF_URL"], v["AUDIOBOOKSHELF_API_KEY"], v["AUDIOBOOKSHELF_LIBRARY_ID"]
+	if category := v["QBITTORRENT_CATEGORY"]; category != "" {
+		cfg.QBittorrentCategory = category
+	}
+	if category := v["SABNZBD_CATEGORY"]; category != "" {
+		cfg.SABnzbdCategory = category
+	}
+	cfg.QBittorrentPathRoot, cfg.SABnzbdPathRoot, cfg.AudiobookshelfPathRoot = v["QBITTORRENT_PATH_ROOT"], v["SABNZBD_PATH_ROOT"], v["AUDIOBOOKSHELF_PATH_ROOT"]
+	if protocol := CoverProtocol(v["YORKIE_COVER_PROTOCOL"]); protocol != "" {
+		cfg.CoverProtocol = protocol
+	}
+	for _, preset := range indexerEnv {
+		if v[preset.urlKey] == "" {
+			continue
+		}
+		cfg.Indexers = append(cfg.Indexers, Indexer{
+			Name: preset.name, Label: preset.label, URL: v[preset.urlKey], APIKey: v[preset.keyKey],
+			Categories: slices.Clone(defaultCategories), Colour: preset.colour,
+		})
+	}
+	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	return []byte(output.String()), nil
+	return cfg, nil
+}
+
+// writePrivate stages data in a hidden temporary file next to the file named
+// base, and returns its path. CreateTemp makes it at mode 600.
+func writePrivate(dir, base string, data []byte) (string, error) {
+	if !strings.HasPrefix(base, ".") {
+		base = "." + base
+	}
+	file, err := os.CreateTemp(dir, base+".*.tmp")
+	if err != nil {
+		return "", err
+	}
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
+	}
+	if err := errors.Join(err, file.Close()); err != nil {
+		os.Remove(file.Name())
+		return "", err
+	}
+	return file.Name(), nil
 }

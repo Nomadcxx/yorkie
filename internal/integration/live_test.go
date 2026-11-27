@@ -30,7 +30,7 @@ func TestLiveReadOnly(t *testing.T) {
 	if path == "" {
 		path = filepath.Join("..", "..", ".env")
 	}
-	cfg, err := config.Load(path)
+	cfg, err := config.LoadEnv(path)
 	if err != nil {
 		t.Fatal(err)
 	}

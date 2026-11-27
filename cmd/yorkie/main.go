@@ -18,23 +18,38 @@ import (
 func main() { os.Exit(run()) }
 
 func run() int {
-	path := flag.String("env-file", "", "read this configuration file")
+	configPath := flag.String("config", "", "read this TOML configuration file")
+	envPath := flag.String("env-file", "", "read this .env configuration file, without changing it")
 	flag.Parse()
 	args := flag.Args()
 
 	if len(args) == 1 && args[0] == "migrate-env" {
-		if *path == "" {
-			fmt.Fprintln(os.Stderr, "migrate-env requires --env-file PATH")
+		if *envPath == "" || *configPath != "" {
+			fmt.Fprintln(os.Stderr, "migrate-env requires --env-file PATH and no --config")
 			return 2
 		}
-		if err := config.MigrateFile(*path); err != nil {
+		target, err := config.DefaultPath()
+		if err == nil {
+			_, err = config.Migrate(*envPath, target)
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
 		return 0
 	}
 
-	cfg, err := config.Load(*path)
+	if *configPath != "" && *envPath != "" {
+		fmt.Fprintln(os.Stderr, "specify one of --config or --env-file")
+		return 2
+	}
+	var cfg *config.Config
+	var err error
+	if *envPath != "" {
+		cfg, err = config.LoadEnv(*envPath)
+	} else {
+		cfg, err = config.Load(*configPath)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
