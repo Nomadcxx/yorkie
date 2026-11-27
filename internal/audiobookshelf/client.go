@@ -169,7 +169,7 @@ func (c *Client) bookLibrary(ctx context.Context) (string, error) {
 			continue
 		}
 		if id != "" {
-			return "", errors.New("set AUDIOBOOKSHELF_LIBRARY_ID to select among multiple book libraries")
+			return "", errors.New("multiple Audiobookshelf book libraries: set library.audiobookshelf.library_id in config.toml, or in Settings → Library, to choose one (AUDIOBOOKSHELF_LIBRARY_ID works too)")
 		}
 		id = library.ID
 	}

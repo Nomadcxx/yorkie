@@ -66,7 +66,7 @@ colour = 211            # optional: 0–255 or "#rrggbb"
 | `name` | string | — | the id stored with every result, so history keeps working. Lower-case letters, digits and dashes, at most 32 characters, unique, and it cannot change later — Settings locks it once the file is saved. `audiobookbay` and `abooklink` are reserved |
 | `label` | string | the `name` | display name in the Sources list |
 | `url` | string | — | feed base URL, absolute http(s), no credentials, query or fragment |
-| `api_key` | string | — | set together with `url`; sent as a `apikey` query parameter |
+| `api_key` | string | — | set together with `url`; sent as an `apikey` query parameter |
 | `categories` | list of integers | `[3030]` | the Newznab categories to search |
 | `colour` | integer or string | auto | `0`–`255` or `"#rrggbb"`; left empty, the indexer takes the next palette colour no other source uses |
 
@@ -84,7 +84,7 @@ A downloader you do not configure makes its submission type unavailable.
 | `username` | string | empty | with `password`, if the server needs a login; for SABnzbd only for a proxy in front of it |
 | `password` | string | empty | set together with `username` |
 | `category` | string | `AUDIOBOOK` / `audio` | qBittorrent / SABnzbd category to file downloads under |
-| `api_key` | string | — | SABnzbd only |
+| `api_key` | string | — | SABnzbd only; set together with `url` |
 | `path_root` | string | empty | absolute path on the server where the downloader writes files |
 
 `path_root` is used only for path translation: when the downloader and
@@ -127,10 +127,13 @@ section looks like every earlier version.
 | `bad` | colour | `203` | errors |
 
 `[theme.sources]` gives each source its own list colour, one line per source
-name. The built-ins default to `audiobookbay = 215`, `abooklink = 111`,
-`althub = 185`, `nzbgeek = 211`, `dognzb = 149`; an indexer missing from it
-takes its `colour` key, and an indexer with no colour at all takes the next
-palette colour no other source uses.
+name. An indexer takes its own `colour` key first; without one it takes its
+`[theme.sources]` entry, and without either the next palette colour no other
+source uses. `audiobookbay` and `abooklink` have no `colour` key: they take
+their `[theme.sources]` entry, else the built-in `audiobookbay = 215` and
+`abooklink = 111`. The shipped defaults also carry `althub = 185`,
+`nzbgeek = 211` and `dognzb = 149` entries. Source colours live in
+`config.toml` only — the Settings screen has no source-colour fields.
 
 ## Keys
 
@@ -161,8 +164,9 @@ Settings → Keys (`Enter` on a row, type the new key).
 
 ## Environment overrides
 
-Every value can also come from the process environment, which wins over the
-file — handy for scripts and containers.
+The variables below — and only those — can also come from the process
+environment, where they win over the file. Everything else is read from
+`config.toml` alone.
 
 | Variables | Overrides |
 | --- | --- |
@@ -176,6 +180,11 @@ file — handy for scripts and containers.
 
 The altHUB, NZBgeek and DOGnzb variables only override indexers you already
 have under those names; they do not create them.
+
+A value the environment overrides is read-only in Settings: its row shows
+`from $VARIABLE` instead of the value, and it cannot be edited or pasted
+into. Saving never writes an environment value into `config.toml` — the file
+keeps its own value for every overridden key.
 
 ## Migrating from a .env file
 
