@@ -70,7 +70,7 @@ type steps struct {
 	installBinary func(src, dest string) error
 	createDirs    func(config, data, cache string) error
 	uninstall     func(binary string, removeConfig, removeData, removeCache bool, config, data, cache string) error
-	run           func(name string, args ...string) ([]byte, error)
+	run           func(ctx context.Context, name string, args ...string) ([]byte, error)
 	lookup        func(name string) (string, error)
 	stat          func(name string) (os.FileInfo, error)
 }
@@ -152,15 +152,17 @@ type tickMsg struct{}
 // installer is the Bubble Tea model: a menu, a prefix prompt, a task list,
 // a finish screen, and the uninstall interview.
 type installer struct {
-	steps   steps
-	ctx     context.Context
-	from    string
-	source  string
-	version string
-	dirs    dirs
-	noColor bool
-	seed    int64
-	exec    func(argv0 string, argv, envv []string) error
+	steps     steps
+	ctx       context.Context
+	runCtx    context.Context    // steps run under this cancelable child
+	cancelRun context.CancelFunc // Ctrl+C uses it to end running children
+	from      string
+	source    string
+	version   string
+	dirs      dirs
+	noColor   bool
+	seed      int64
+	exec      func(argv0 string, argv, envv []string) error
 
 	width, height int
 	logPath       string
@@ -177,27 +179,29 @@ type installer struct {
 	hasExisting bool
 	bundled     string
 
-	tasks      []task
-	running    int
-	src        string
-	buildDir   string
-	frames     int
-	beams      *beams
-	failed     bool
-	errText    string
-	shadow     string
-	needPath   bool
-	pathFile   string
-	pathLine   string
-	binary     string // what the uninstall will remove
-	noBinary   bool   // nothing exists at m.binary
-	setup      bool   // exec intent honoured by main after the screen is back
-	installed  bool   // the finish screen was reached
-	logClosed  bool   // the cache may be gone: no log writes after it
-	answers    [3]bool
-	removed    []string
-	uninstallE string
-	exit       int
+	tasks         []task
+	running       int
+	src           string
+	buildDir      string
+	frames        int
+	beams         *beams
+	failed        bool
+	errText       string
+	shadow        string
+	needPath      bool
+	pathFile      string
+	pathLine      string
+	binary        string // what the uninstall will remove
+	binaryOutside bool   // m.binary sits outside home: never touch it
+	noBinary      bool   // nothing exists at m.binary
+	setup         bool   // exec intent honoured by main after the screen is back
+	installed     bool   // the finish screen was reached
+	logClosed     bool   // the cache may be gone: no log writes after it
+	stopping      bool   // Ctrl+C waits for the running step to report
+	answers       [3]bool
+	removed       []string
+	uninstallE    string
+	exit          int
 }
 
 // newInstaller builds the model without touching the system; the probe in
@@ -220,6 +224,7 @@ func newInstaller(s steps, o options) *installer {
 	if m.ctx == nil {
 		m.ctx = context.Background()
 	}
+	m.runCtx, m.cancelRun = context.WithCancel(m.ctx)
 	if m.exec == nil {
 		m.exec = syscall.Exec
 	}
@@ -247,12 +252,13 @@ func (m *installer) newTasks() {
 func (m *installer) Init() tea.Cmd {
 	return func() tea.Msg {
 		s := m.steps
+		run := func(name string, args ...string) ([]byte, error) { return s.run(m.runCtx, name, args...) }
 		platform := s.detect(os.Getenv, runtime.GOOS, runtime.GOARCH)
-		existing, found := s.findExisting(s.lookup, s.run)
+		existing, found := s.findExisting(s.lookup, run)
 		bundled := "source"
 		if m.source == "" {
 			bundled = "unknown"
-			if out, err := s.run(filepath.Join(m.from, "yorkie"), "--version"); err == nil {
+			if out, err := run(filepath.Join(m.from, "yorkie"), "--version"); err == nil {
 				if v := parseBundled(out); v != "" {
 					bundled = v
 				}
@@ -342,6 +348,17 @@ func (m *installer) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "ctrl+c":
 			m.exit = 1
+			if m.running >= 0 && !m.stopping {
+				// Raw mode turns Ctrl+C into a key, not a signal: cancel
+				// the context so the child dies, then quit once the step
+				// reports. Quitting earlier could orphan the process.
+				m.stopping = true
+				m.cancelRun()
+				return m, nil
+			}
+			if m.stopping {
+				return m, nil // already waiting for the step to return
+			}
 			m.dropBuildDir() // stop now, and leave no temp dir behind
 			return m, tea.Quit
 		case "q", "esc":
@@ -373,6 +390,7 @@ func (m *installer) welcomeKey(k string) (tea.Model, tea.Cmd) {
 		case itemUninstall:
 			m.prefix = install.DefaultPrefix(m.platform)
 			m.binary = m.uninstallTarget()
+			m.binaryOutside = !m.binaryInHome()
 			_, err := m.steps.stat(m.binary)
 			m.noBinary = err != nil
 			m.question = 0
@@ -474,6 +492,9 @@ func (m *installer) finishKey(k string) (tea.Model, tea.Cmd) {
 
 // questionKey walks the three uninstall prompts, then runs the removal.
 func (m *installer) questionKey(k string) (tea.Model, tea.Cmd) {
+	if m.question >= len(questions) {
+		return m, nil // the removal is running: no input until it reports
+	}
 	switch k {
 	case "y", "Y":
 		m.answers[m.question] = true
@@ -497,7 +518,11 @@ func (m *installer) questionKey(k string) (tea.Model, tea.Cmd) {
 // uninstallCmd removes the binary and whatever the user agreed to. The
 // kept folders are never touched, so they never appear in the report.
 func (m *installer) uninstallCmd() tea.Cmd {
-	s, d, answers, binary := m.steps, m.dirs, m.answers, m.binary
+	s, d, answers := m.steps, m.dirs, m.answers
+	binary := m.binary
+	if m.binaryOutside {
+		binary = "" // an absent path is fine to Uninstall: it is left alone
+	}
 	return func() tea.Msg {
 		// Log the outcome before the folders go: after a cache removal no
 		// write may touch that path again.
@@ -507,7 +532,7 @@ func (m *installer) uninstallCmd() tea.Cmd {
 			return err == nil
 		}
 		var removed []string
-		if exists(binary) {
+		if binary != "" && exists(binary) {
 			removed = append(removed, binary)
 		}
 		for i, dir := range []string{d.config, d.data, d.cache} {
@@ -516,6 +541,15 @@ func (m *installer) uninstallCmd() tea.Cmd {
 			}
 		}
 		err := s.uninstall(binary, answers[0], answers[1], answers[2], d.config, d.data, d.cache)
+		if !answers[2] {
+			// The cache survives to hold the outcome; when it does not,
+			// writing one would resurrect the folder the user just removed.
+			if err != nil {
+				m.log("Uninstall: failed: " + err.Error())
+			} else {
+				m.log("Uninstall: done")
+			}
+		}
 		return uninstallMsg{err: err, removed: removed}
 	}
 }
@@ -541,7 +575,7 @@ func (m *installer) nextTask() tea.Cmd {
 // taskCmd runs one step off the model goroutine and reports back.
 func (m *installer) taskCmd(index int) tea.Cmd {
 	in := stepInput{
-		ctx:      m.ctx,
+		ctx:      m.runCtx,
 		src:      m.src,
 		from:     m.from,
 		source:   m.source,
@@ -577,7 +611,8 @@ func runStep(s steps, index int, in stepInput) stepMsg {
 		msg.platform = s.detect(os.Getenv, runtime.GOOS, runtime.GOARCH)
 		msg.detail = fmt.Sprintf("%s/%s · %s", msg.platform.OS, msg.platform.Arch, msg.platform.Shell)
 	case 1:
-		msg.existing, msg.found = s.findExisting(s.lookup, s.run)
+		run := func(name string, args ...string) ([]byte, error) { return s.run(in.ctx, name, args...) }
+		msg.existing, msg.found = s.findExisting(s.lookup, run)
 		if !msg.found {
 			msg.detail = "nothing installed yet"
 			break
@@ -645,7 +680,7 @@ func runStep(s steps, index int, in stepInput) stepMsg {
 			msg.skip, msg.detail = true, "already migrated"
 			break
 		}
-		if _, err := s.run(filepath.Join(in.prefix, "yorkie"), "--env-file", env, "migrate-env"); err != nil {
+		if _, err := s.run(in.ctx, filepath.Join(in.prefix, "yorkie"), "--env-file", env, "migrate-env"); err != nil {
 			msg.err = err
 			break
 		}
@@ -681,6 +716,10 @@ func (m *installer) step(msg stepMsg) (tea.Model, tea.Cmd) {
 		if msg.index >= 3 {
 			m.dropBuildDir() // the temp build is unusable after any later failure
 		}
+		if m.stopping {
+			m.dropBuildDir() // Ctrl+C was waiting on this step: clean up and end
+			return m, tea.Quit
+		}
 		return m, nil
 	case msg.skip:
 		t.status = taskSkipped
@@ -701,6 +740,10 @@ func (m *installer) step(msg stepMsg) (tea.Model, tea.Cmd) {
 		m.dropBuildDir() // the temporary build output is spent
 	case 4:
 		m.needPath, m.pathFile, m.pathLine = msg.needPath, msg.pathFile, msg.pathLine
+	}
+	if m.stopping {
+		m.dropBuildDir()
+		return m, tea.Quit
 	}
 	return m, m.nextTask()
 }
@@ -786,6 +829,16 @@ func (m *installer) uninstallTarget() string {
 		return m.existing.Path
 	}
 	return filepath.Join(install.DefaultPrefix(m.platform), "yorkie")
+}
+
+// binaryInHome reports whether the uninstall may remove the target: a
+// package manager's binary belongs to the package manager, not to us.
+func (m *installer) binaryInHome() bool {
+	home := filepath.Clean(m.platform.Home)
+	if home == "" || home == string(filepath.Separator) {
+		return false
+	}
+	return strings.HasPrefix(filepath.Clean(m.binary), home+string(filepath.Separator))
 }
 
 // dropBuildDir removes the temporary build directory if one is pending.
@@ -877,8 +930,16 @@ func (m *installer) body() []string {
 		}
 		return append(lines, "Run yorkie setup now? y/N")
 	case screenQuestions:
+		if m.question >= len(questions) {
+			// The last answer is in; the removal is running. Never index
+			// questions past its end.
+			return []string{m.accent("Uninstalling Yorkie"), m.dim("Removing Yorkie…")}
+		}
 		context := "Remove " + m.binary + "?"
-		if m.noBinary {
+		switch {
+		case m.binaryOutside:
+			context = m.binary + " is outside your home folder; remove it with the tool that installed it"
+		case m.noBinary:
 			context = "No Yorkie binary found at " + m.binary
 		}
 		lines := []string{
@@ -903,13 +964,16 @@ func (m *installer) body() []string {
 			return append(lines, m.dim("q quit"))
 		}
 		lines := []string{m.accent("Yorkie is uninstalled."), ""}
-		if m.noBinary && len(m.removed) == 0 {
+		if m.binaryOutside {
+			lines = append(lines, "The binary was left in place: it sits outside your home folder.")
+		}
+		if m.noBinary && !m.binaryOutside && len(m.removed) == 0 {
 			lines = append(lines, "Nothing was removed.")
 		}
 		for _, path := range m.removed {
 			lines = append(lines, "Removed "+path)
 		}
-		if !m.noBinary && len(m.removed) == 0 {
+		if !m.noBinary && !m.binaryOutside && len(m.removed) == 0 {
 			lines = append(lines, "The binary was already gone.")
 		}
 		return append(lines, "", m.dim("q quit"))

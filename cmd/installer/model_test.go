@@ -49,7 +49,7 @@ func happySteps(r *recorder, home string) steps {
 			r.add("uninstall")
 			return nil
 		},
-		run: func(name string, args ...string) ([]byte, error) {
+		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			r.add("run")
 			return []byte("yorkie 1.4.0\n"), nil
 		},
@@ -518,21 +518,26 @@ func TestQuitWhileTaskRunsIsIgnored(t *testing.T) {
 	if m.ExitCode() != 0 {
 		t.Errorf("ignored keys must not set an exit code, got %d", m.ExitCode())
 	}
-	// Ctrl+C stops: it quits with exit 1 and removes the build temp dir.
+	// Ctrl+C stops: it cancels, waits for the running step to report, then
+	// quits with exit 1 and removes the build temp dir.
 	sub := filepath.Join(t.TempDir(), "yorkie-installer-x")
 	if err := os.MkdirAll(sub, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	m.buildDir = sub
-	cmd := send(t, m, press("ctrl+c"))
-	if cmd == nil {
-		t.Fatal("ctrl+c must quit even mid-task")
-	}
-	if _, ok := cmd().(tea.QuitMsg); !ok {
-		t.Error("ctrl+c must quit")
+	_, cmd := m.Update(press("ctrl+c"))
+	if cmd != nil {
+		t.Error("ctrl+c must wait for the running step, not quit at once")
 	}
 	if m.ExitCode() != 1 {
 		t.Errorf("ExitCode() = %d, want 1 after ctrl+c", m.ExitCode())
+	}
+	_, cmd = m.Update(stepMsg{index: 0, err: context.Canceled}) // the step returns
+	if cmd == nil {
+		t.Fatal("the step report must complete the quit")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Error("ctrl+c must quit once the step reports")
 	}
 	if _, err := os.Stat(sub); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the build temp dir survived ctrl+c: %s", sub)
@@ -561,6 +566,161 @@ func TestFailedInstallRemovesBuildDir(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(dir)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the build temp dir survived the failure: %s", filepath.Dir(dir))
+	}
+}
+
+func TestUninstallViewBetweenUpdates(t *testing.T) {
+	d, home := testDirs(t)
+	r := &recorder{}
+	m := newInstaller(happySteps(r, home), options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m)
+	send(t, m, press("down"))
+	send(t, m, press("enter"))
+	// View must be safe after EVERY Update, including between the third
+	// answer and the uninstall result: the questions view may not index
+	// past its last question.
+	for i := range 3 {
+		_, cmd := m.Update(press("n"))
+		if len(plain(m)) == 0 {
+			t.Fatal("empty view")
+		}
+		if i == 2 {
+			if cmd == nil {
+				t.Fatal("the third answer must start the removal")
+			}
+			m.Update(cmd())
+			plain(m)
+		}
+	}
+	if m.screen != screenResults {
+		t.Errorf("screen %d, want results", m.screen)
+	}
+	// The cache stays, so the outcome is still logged.
+	data, err := os.ReadFile(filepath.Join(d.cache, "install.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "Uninstall: done") {
+		t.Errorf("outcome must be logged when the cache stays: %s", data)
+	}
+}
+
+func TestCtrlCCancelsRunningStep(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	d, home := testDirs(t)
+	r := &recorder{}
+	s := happySteps(r, home)
+	var dir string
+	s.build = func(ctx context.Context, repo, out, ver string) error {
+		r.add("build")
+		dir = filepath.Dir(out) // the temp build dir the model handed over
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	m := newInstaller(s, options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m)
+	send(t, m, press("enter")) // prefix
+	m.Update(press("enter"))   // task 0 runs
+	_, cmd := m.Update(stepMsg{index: 0, platform: m.platform})
+	_, cmd = m.Update(stepMsg{index: 1, found: false}) // task 2 now runs
+	if m.running != 2 || cmd == nil {
+		t.Fatalf("task 2 must be running, got %d", m.running)
+	}
+	send(t, m, press("ctrl+c")) // cancel, but quit only once the step reports
+	if m.running < 0 {
+		t.Error("ctrl+c must wait for the running step to return")
+	}
+	msg := cmd() // the step notices the cancel and comes back
+	_, quit := m.Update(msg)
+	if quit == nil {
+		t.Fatal("the step must complete the quit")
+	}
+	if _, ok := quit().(tea.QuitMsg); !ok {
+		t.Error("expected Quit once the step returned")
+	}
+	if m.ExitCode() != 1 {
+		t.Errorf("ExitCode %d, want 1", m.ExitCode())
+	}
+	if dir == "" {
+		t.Fatal("the build never ran")
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the temp dir survived the cancel: %s", dir)
+	}
+}
+
+func TestUninstallOutsideHomeKeepsSystemBinary(t *testing.T) {
+	d, home := testDirs(t)
+	other := t.TempDir() // deliberately outside the home folder
+	outside := filepath.Join(other, "yorkie")
+	if err := os.WriteFile(outside, []byte("pkg\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := &recorder{}
+	s := happySteps(r, home)
+	s.findExisting = func(func(string) (string, error), func(string, ...string) ([]byte, error)) (install.Existing, bool) {
+		r.add("find-existing")
+		return install.Existing{Path: outside, Version: "9.9.9"}, true
+	}
+	var gotBinary string
+	s.uninstall = func(binary string, rc, rd, rca bool, config, data, cache string) error {
+		r.add("uninstall")
+		gotBinary = binary
+		return install.Uninstall(binary, rc, rd, rca, config, data, cache)
+	}
+	m := newInstaller(s, options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m)
+	send(t, m, press("down")) // Update
+	send(t, m, press("down")) // Uninstall
+	send(t, m, press("enter"))
+	view := strings.Join(plain(m), "\n")
+	if !strings.Contains(view, "is outside") || !strings.Contains(view, "home folder; remove it with the tool") ||
+		!strings.Contains(view, outside) {
+		t.Errorf("the outside-home binary must be named:\n%s", view)
+	}
+	for range 3 {
+		send(t, m, press("n"))
+	}
+	if gotBinary != "" {
+		t.Errorf("uninstall was handed the outside binary: %q", gotBinary)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Errorf("the outside binary was touched: %v", err)
+	}
+	view = strings.Join(plain(m), "\n")
+	if !strings.Contains(view, "left in place") {
+		t.Errorf("the result must state the binary was left:\n%s", view)
+	}
+}
+
+func TestUninstallRemovedCacheIsNotRecreated(t *testing.T) {
+	d, home := testDirs(t)
+	for _, p := range []string{d.config, d.data, d.cache} {
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(d.cache, "seed.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &recorder{}
+	s := happySteps(r, home)
+	s.uninstall = func(binary string, rc, rd, rca bool, config, data, cache string) error {
+		r.add("uninstall")
+		return install.Uninstall(binary, rc, rd, rca, config, data, cache)
+	}
+	m := newInstaller(s, options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m)
+	send(t, m, press("down"))
+	send(t, m, press("enter"))
+	send(t, m, press("n")) // config stays
+	send(t, m, press("n")) // data stays
+	send(t, m, press("y")) // cache goes
+	if _, err := os.Stat(d.cache); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the cache folder came back: %v", err)
+	}
+	if !slices.Contains(m.removed, d.cache) {
+		t.Errorf("the removed list must name the cache: %v", m.removed)
 	}
 }
 

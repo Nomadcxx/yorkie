@@ -59,7 +59,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	m := newInstaller(realSteps(ctx), options{
+	m := newInstaller(realSteps(), options{
 		ctx:     ctx,
 		from:    *from,
 		source:  *source,
@@ -79,6 +79,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 // postRun prints the copyable facts of a finished install and honours a
 // recorded setup intent, both after the terminal left the alt screen.
 func postRun(m *installer, stdout, stderr io.Writer) int {
+	m.cancelRun() // nothing may still be running once the screen is back
 	if m.installed {
 		recap(stdout, m)
 	}
@@ -106,7 +107,9 @@ func recap(w io.Writer, m *installer) {
 }
 
 // realSteps wires the model to the system, matching internal/install.
-func realSteps(ctx context.Context) steps {
+// The steps that run processes take their context from the model, so a
+// Ctrl+C cancel reaches the children.
+func realSteps() steps {
 	return steps{
 		detect:        install.Detect,
 		findExisting:  install.FindExisting,
@@ -114,7 +117,7 @@ func realSteps(ctx context.Context) steps {
 		installBinary: install.InstallBinary,
 		createDirs:    install.CreateDirs,
 		uninstall:     install.Uninstall,
-		run: func(name string, args ...string) ([]byte, error) {
+		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			return exec.CommandContext(ctx, name, args...).Output()
 		},
 		lookup: exec.LookPath,
