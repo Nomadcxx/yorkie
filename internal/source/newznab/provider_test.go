@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,6 +28,12 @@ func server(t *testing.T) (*httptest.Server, *[]string) {
 		switch {
 		case r.URL.Path != "/api" || q.Get("apikey") != "SECRETKEY":
 			fmt.Fprint(w, `<?xml version="1.0"?><error code="100" description="Incorrect user credentials"/>`)
+		case q.Get("t") == "caps":
+			data, err := os.ReadFile("testdata/caps.xml")
+			if err != nil {
+				t.Error(err)
+			}
+			fmt.Fprint(w, string(data))
 		case q.Get("t") == "search" && q.Get("cat") == "3030" && q.Get("q") == "limit":
 			fmt.Fprint(w, `<error code="500" description="Request limit reached"/>`)
 		case q.Get("t") == "search" && q.Get("cat") == "3030":
@@ -51,7 +58,7 @@ func server(t *testing.T) (*httptest.Server, *[]string) {
 
 func TestSearchParsesItemsWithoutKeepingKeys(t *testing.T) {
 	srv, queries := server(t)
-	p, err := New("althub", srv.URL, "SECRETKEY")
+	p, err := New("althub", srv.URL, "SECRETKEY", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +89,7 @@ func TestSearchParsesItemsWithoutKeepingKeys(t *testing.T) {
 
 func TestBrowseIsUnsupported(t *testing.T) {
 	srv, queries := server(t)
-	p, _ := New("nzbgeek", srv.URL, "SECRETKEY")
+	p, _ := New("nzbgeek", srv.URL, "SECRETKEY", nil)
 	if _, err := p.Latest(context.Background(), catalog.History); !errors.Is(err, catalog.ErrNoCategories) {
 		t.Fatalf("Latest err = %v", err)
 	}
@@ -93,19 +100,72 @@ func TestBrowseIsUnsupported(t *testing.T) {
 
 func TestNewznabErrors(t *testing.T) {
 	srv, _ := server(t)
-	wrong, _ := New("althub", srv.URL, "WRONG")
+	wrong, _ := New("althub", srv.URL, "WRONG", nil)
 	if _, err := wrong.Search(context.Background(), "dune"); !errors.Is(err, httpx.ErrUnauthorized) {
 		t.Fatalf("bad key err = %v", err)
 	}
-	p, _ := New("althub", srv.URL, "SECRETKEY")
+	p, _ := New("althub", srv.URL, "SECRETKEY", nil)
 	if _, err := p.Search(context.Background(), "limit"); !errors.Is(err, httpx.ErrRateLimited) {
 		t.Fatalf("limit err = %v", err)
 	}
 }
 
+// The categories configured on the indexer go out in the cat parameter,
+// comma joined.
+func TestSearchUsesConfiguredCategories(t *testing.T) {
+	var cat string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cat = r.URL.Query().Get("cat")
+		fmt.Fprint(w, `<?xml version="1.0"?><rss><channel></channel></rss>`)
+	}))
+	defer srv.Close()
+	p, err := New("myidx", srv.URL, "SECRETKEY", []int{3030, 3040})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Search(context.Background(), "dune"); err != nil {
+		t.Fatal(err)
+	}
+	if cat != "3030,3040" {
+		t.Fatalf("cat = %q", cat)
+	}
+}
+
+// Caps lists parent categories and subcategories alike, and Check says an
+// indexer is not an audiobook indexer, without the API key, when a
+// configured category is missing.
+func TestCapsAndCheck(t *testing.T) {
+	srv, _ := server(t)
+	capsWant := map[int]string{3000: "Audio", 3030: "Audiobook", 3040: "Music", 5000: "Other", 5010: "Other"}
+	p, err := New("myidx", srv.URL, "SECRETKEY", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps, err := p.Caps(context.Background())
+	if err != nil || !maps.Equal(caps, capsWant) {
+		t.Fatalf("caps = %+v, %v", caps, err)
+	}
+	if err := p.Check(context.Background()); err != nil {
+		t.Fatalf("check = %v", err)
+	}
+	missing, _ := New("myidx", srv.URL, "SECRETKEY", []int{9999})
+	err = missing.Check(context.Background())
+	if err == nil || err.Error() != "not an audiobook indexer" || strings.Contains(err.Error(), "SECRETKEY") {
+		t.Fatalf("check err = %q", err)
+	}
+	var withCats interface{ Categories() map[int]string }
+	if !errors.As(err, &withCats) || !maps.Equal(withCats.Categories(), capsWant) {
+		t.Fatalf("categories = %+v, %v", withCats, err)
+	}
+	wrong, _ := New("myidx", srv.URL, "WRONG", nil)
+	if err := wrong.Check(context.Background()); !errors.Is(err, httpx.ErrUnauthorized) {
+		t.Fatalf("bad key check err = %v", err)
+	}
+}
+
 func TestArtifactFetchesTheNZBByGUID(t *testing.T) {
 	srv, queries := server(t)
-	p, _ := New("nzbgeek", srv.URL, "SECRETKEY")
+	p, _ := New("nzbgeek", srv.URL, "SECRETKEY", nil)
 	e := catalog.Entry{Identity: catalog.Identity{Source: "nzbgeek", SourceID: "a469695cda3a775d5442303a9d730375"}, Kind: catalog.KindNZB, Title: "Dune Caladan 03/The Heir"}
 	got, err := p.Artifact(context.Background(), e)
 	if err != nil || got.Kind != catalog.KindNZB || string(got.Bytes) != nzb || !strings.HasSuffix(got.Filename, ".nzb") || strings.Contains(got.Filename, "/") {
@@ -126,7 +186,7 @@ func TestArtifactFetchesTheNZBByGUID(t *testing.T) {
 
 func TestDetailsReturnsTheEntry(t *testing.T) {
 	srv, queries := server(t)
-	p, _ := New("althub", srv.URL, "SECRETKEY")
+	p, _ := New("althub", srv.URL, "SECRETKEY", nil)
 	e := catalog.Entry{Identity: catalog.Identity{Source: "althub", SourceID: "x"}, Title: "Book"}
 	if got, err := p.Details(context.Background(), e); err != nil || got.Identity != e.Identity || len(*queries) != 0 {
 		t.Fatalf("details = %+v, %v", got, err)

@@ -190,7 +190,7 @@ func (m App) searchBox(width int, focused bool) []string {
 		query = "…" + terminal.TruncateLeft(query, cells(query)-inner+1, "")
 	}
 	if m.input == "" {
-		query += st.dim("Search AudioBookBay and abook.link")
+		query += st.dim("Search your sources")
 	}
 	return st.box("", []string{" " + query}, width, focused, listHue)
 }
@@ -249,7 +249,7 @@ func (m App) homeLines(width, height int) []string {
 		if err := h.sources[name].Error; err != "" {
 			state = st.bad(err)
 		}
-		health = append(health, displayName(name)+" "+state)
+		health = append(health, m.displayName(name)+" "+state)
 	}
 	if len(health) > 0 {
 		block = append(block, "", center(strings.Join(health, st.dim(" · ")), boxWidth))

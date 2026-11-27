@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<caps>
+	<version>1.0</version>
+	<limits>
+		<requests>500</requests>
+		<resolution>100</resolution>
+	</limits>
+	<categories>
+		<category id="3000" name="Audio">
+			<subcat id="3030" name="Audiobook"/>
+			<subcat id="3040" name="Music"/>
+		</category>
+		<category id="5000" name="Other">
+			<subcat id="5010" name="Other"/>
+		</category>
+	</categories>
+</caps>

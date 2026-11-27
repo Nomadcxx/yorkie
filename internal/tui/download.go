@@ -79,7 +79,7 @@ func (m App) submitted(msg submittedMsg) (App, tea.Cmd) {
 			m.results.entries[i].DownloadedAt = &now
 		}
 	}
-	m, toast := m.notify(fmt.Sprintf("Sent to %s (%s) as %s", displayName(msg.receipt.Backend), msg.receipt.Category, msg.receipt.RemoteID))
+	m, toast := m.notify(fmt.Sprintf("Sent to %s (%s) as %s", m.displayName(msg.receipt.Backend), msg.receipt.Category, msg.receipt.RemoteID))
 	m, poll := m.poll()
 	return m, tea.Batch(toast, poll)
 }

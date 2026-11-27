@@ -1,0 +1,122 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/Nomadcxx/yorkie/internal/config"
+	"github.com/Nomadcxx/yorkie/internal/tui"
+)
+
+const capsXML = `<?xml version="1.0" encoding="UTF-8"?>
+<caps><categories><category id="3000" name="Audio"><subcat id="3030" name="Audiobook"/><subcat id="3040" name="Music"/></category></categories></caps>`
+
+const emptyRSS = `<?xml version="1.0" encoding="UTF-8"?><rss><channel></channel></rss>`
+
+// fakeIndexer is a Newznab API that lists caps and searches one category
+// list. It 404s searches for "history" and wrong category lists, so a health
+// check that still searched instead of reading caps, or a provider that
+// ignored its configured categories, fails the checks and discovery below.
+func fakeIndexer(t *testing.T, key, wantCat string) (*httptest.Server, *string) {
+	var cat string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case q.Get("apikey") != key:
+			fmt.Fprint(w, `<?xml version="1.0"?><error code="100" description="Incorrect user credentials"/>`)
+		case q.Get("t") == "caps":
+			fmt.Fprint(w, capsXML)
+		case q.Get("t") == "search" && q.Get("cat") == wantCat && q.Get("q") != "history":
+			cat = q.Get("cat")
+			fmt.Fprint(w, emptyRSS)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &cat
+}
+
+// Every configured indexer becomes a catalog source with its own health
+// check, searching exactly the categories configured for it.
+func TestServicesBuildEveryIndexer(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
+	t.Setenv("HOME", filepath.Join(dir, "home"))
+	aSrv, aCat := fakeIndexer(t, "KEY-A", "3030")
+	bSrv, bCat := fakeIndexer(t, "KEY-B", "3030,3040")
+	cfg := &config.Config{
+		DatabasePath: filepath.Join(dir, "yorkie.db"),
+		Indexers: []config.Indexer{
+			{Name: "a", Label: "A Indexer", URL: aSrv.URL, APIKey: "KEY-A", Categories: []int{3030}},
+			{Name: "b", Label: "B Indexer", URL: bSrv.URL, APIKey: "KEY-B", Categories: []int{3030, 3040}},
+		},
+	}
+	ctx := context.Background()
+	svc, err := services(ctx, cfg)
+	if svc.DB != nil {
+		defer svc.DB.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checks []string
+	for _, c := range svc.Checks {
+		checks = append(checks, c.Name)
+	}
+	if !slices.Contains(checks, "a") || !slices.Contains(checks, "b") {
+		t.Fatalf("checks = %v", checks)
+	}
+	for _, c := range svc.Checks {
+		if c.Name != "a" && c.Name != "b" {
+			continue
+		}
+		if err := c.Run(ctx); err != nil {
+			t.Errorf("check %s = %v", c.Name, err)
+		}
+	}
+	d, err := svc.Catalog.Discover(ctx, "dune", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b"} {
+		status, ok := d.Sources[name]
+		if !ok || status.Error != "" {
+			t.Errorf("source %s = %+v, present = %v", name, status, ok)
+		}
+	}
+	if *aCat != "3030" || *bCat != "3030,3040" {
+		t.Fatalf("search cats = %q and %q", *aCat, *bCat)
+	}
+}
+
+// Built-in sources keep their names, tags and colours; indexers take their
+// labels, known short tags, and palette colours that no other source uses.
+func TestSourceInfos(t *testing.T) {
+	cfg := &config.Config{
+		BayURL: "https://bay.example",
+		Indexers: []config.Indexer{
+			{Name: "plain", Label: "Plain Indexer", URL: "https://p.example", APIKey: "K", Categories: []int{3030}},
+			{Name: "althub", Label: "AltHUB", URL: "https://a.example", APIKey: "K", Categories: []int{3030}, Colour: "185"},
+			{Name: "off", Label: "Off", URL: "", APIKey: ""},
+			{Name: "myidx", Label: "My Indexer", URL: "https://m.example", APIKey: "K", Categories: []int{3030}},
+		},
+	}
+	want := []tui.SourceInfo{
+		{Name: "audiobookbay", Label: "AudioBookBay", Short: "ABB", Colour: "215"},
+		{Name: "plain", Label: "Plain Indexer", Short: "Plain ", Colour: "211"},
+		{Name: "althub", Label: "AltHUB", Short: "altHUB", Colour: "185"},
+		{Name: "myidx", Label: "My Indexer", Short: "My Ind", Colour: "117"},
+	}
+	got := sourceInfos(cfg)
+	if !slices.Equal(got, want) {
+		t.Fatalf("sourceInfos = %+v, want %+v", got, want)
+	}
+}

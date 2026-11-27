@@ -10,6 +10,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	terminal "github.com/charmbracelet/x/ansi"
+
 	"github.com/Nomadcxx/yorkie/internal/catalog"
 	"github.com/Nomadcxx/yorkie/internal/cover"
 )
@@ -344,7 +346,21 @@ func (c listColumns) facts(e catalog.Entry) string {
 	return c.rest(e.Format, size, date)
 }
 
-func sourceLabel(name string) string {
+// sourceLabel is the source's short tag in the list column. A configured
+// source uses its own tag, or the first cells of its label.
+func (m App) sourceLabel(name string) string {
+	for _, src := range m.svc.Sources {
+		if src.Name != name {
+			continue
+		}
+		switch {
+		case src.Short != "":
+			return src.Short
+		case src.Label != "":
+			return terminal.Truncate(src.Label, 6, "")
+		}
+		return name
+	}
 	switch name {
 	case "audiobookbay":
 		return "ABB"
@@ -392,7 +408,7 @@ func (m *App) listLines(width, height int) []string {
 	}
 	for _, name := range slices.Sorted(maps.Keys(r.sources)) {
 		if status := r.sources[name]; status.Error != "" {
-			lines = append(lines, " "+st.warn(fmt.Sprintf("%s unavailable: %s", displayName(name), status.Error)))
+			lines = append(lines, " "+st.warn(fmt.Sprintf("%s unavailable: %s", m.displayName(name), status.Error)))
 		}
 	}
 	rows := max(height-len(lines), 1)
@@ -413,7 +429,7 @@ func (m *App) listLines(width, height int) []string {
 			prefix = "› "
 		}
 		rest := columns.facts(e)
-		title, source := fit(e.Title, titleWidth(rest)), fit(sourceLabel(e.Source), 6)
+		title, source := fit(e.Title, titleWidth(rest)), fit(m.sourceLabel(e.Source), 6)
 		row := " " + prefix + marker(e, st) + " " + title + " " + st.source(e.Source, source) + st.dim(rest)
 		if i == r.cursor && !m.noColor {
 			row = st.selected(" " + prefix + marker(e, style{noColor: true}) + " " + title + " " + source + rest + " ")
@@ -426,7 +442,7 @@ func (m *App) listLines(width, height int) []string {
 // detailTitle names the details panel after the entry's source.
 func (m App) detailTitle() string {
 	if e, ok := m.results.current(); ok {
-		return displayName(e.Source)
+		return m.displayName(e.Source)
 	}
 	return "Details"
 }

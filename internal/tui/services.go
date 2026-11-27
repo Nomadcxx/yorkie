@@ -8,6 +8,7 @@ import (
 	"os/exec"
 
 	"github.com/Nomadcxx/yorkie/internal/catalog"
+	"github.com/Nomadcxx/yorkie/internal/config"
 	"github.com/Nomadcxx/yorkie/internal/downloader"
 	"github.com/Nomadcxx/yorkie/internal/queue"
 )
@@ -32,6 +33,15 @@ type Covers interface {
 	Get(context.Context, string) (image.Image, error)
 }
 
+// SourceInfo is a configured source as the TUI shows it: the label users
+// know, a short tag for the list column, and a colour.
+type SourceInfo struct {
+	Name   string
+	Label  string
+	Short  string
+	Colour config.Colour
+}
+
 // Services are the TUI's collaborators. Nil members disable their features.
 type Services struct {
 	Catalog    Catalog
@@ -39,6 +49,8 @@ type Services struct {
 	Queue      Queue
 	Controls   map[string]queue.Controller
 	Covers     Covers
+	// Sources describes every configured source, in display order.
+	Sources []SourceInfo
 	// Kitty enables inline covers through Kitty Unicode placeholders.
 	Kitty bool
 	// Open shows a URL in an external viewer.

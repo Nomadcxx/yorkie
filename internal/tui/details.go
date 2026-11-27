@@ -70,7 +70,7 @@ func (m *App) detailLines(width, height int) []string {
 	}
 	add("Author", e.Author)
 	add("Narrator", e.Narrator)
-	add("Source", st.source(e.Source, displayName(e.Source))+" "+st.dim(e.SourceID))
+	add("Source", st.source(e.Source, m.displayName(e.Source))+" "+st.dim(e.SourceID))
 	add("Format", e.Format)
 	if e.SizeBytes > 0 {
 		add("Size", bytesText(e.SizeBytes))

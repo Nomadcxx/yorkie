@@ -167,7 +167,7 @@ func (m App) updateDownloads(msg tea.KeyPressMsg) (App, tea.Cmd) {
 		pause := msg.String() == "p"
 		switch {
 		case m.svc.Controls[item.Backend] == nil:
-			return m.notify(displayName(item.Backend) + " controls are not configured")
+			return m.notify(m.displayName(item.Backend) + " controls are not configured")
 		case !controllable(item, pause):
 			return m.notify(fmt.Sprintf("Cannot %s a %s job", map[bool]string{true: "pause", false: "resume"}[pause], item.State))
 		}
@@ -277,7 +277,7 @@ func (m *App) downloadsLines(width, height int) []string {
 	}
 	filter := "all backends"
 	if d.backend != "" {
-		filter = displayName(d.backend)
+		filter = m.displayName(d.backend)
 	}
 	if d.state != "" {
 		filter += ", " + d.state
@@ -291,7 +291,7 @@ func (m *App) downloadsLines(width, height int) []string {
 		if err == "" {
 			continue
 		}
-		label := displayName(name) + " offline"
+		label := m.displayName(name) + " offline"
 		if at, ok := d.snapshot.Observed[name]; ok {
 			label += ", showing jobs last seen " + at.Local().Format("15:04:05")
 		}

@@ -44,7 +44,12 @@ var (
 )
 
 // style applies Yorkie's colours, or nothing under NO_COLOR.
-type style struct{ noColor bool }
+type style struct {
+	noColor bool
+	// sources are the configured sources, whose colours win over the
+	// built-in ones.
+	sources []SourceInfo
+}
 
 func (s style) sgr(code, text string) string {
 	if s.noColor || text == "" {
@@ -60,8 +65,18 @@ func (s style) warn(t string) string     { return s.sgr(warnSGR, t) }
 func (s style) bad(t string) string      { return s.sgr(badSGR, t) }
 func (s style) selected(t string) string { return s.sgr(selectedSGR, t) }
 
-// source colours text by the source it names.
+// source colours text by the source it names: a configured source in its
+// configured colour, a built-in one in its fixed hue.
 func (s style) source(name, t string) string {
+	for _, src := range s.sources {
+		if src.Name != name {
+			continue
+		}
+		if rgb, err := src.Colour.RGB(); err == nil {
+			return s.sgr(fmt.Sprintf("38;2;%d;%d;%d", rgb[0], rgb[1], rgb[2]), t)
+		}
+		break
+	}
 	if code, ok := sourceColours[name]; ok {
 		return s.sgr(code, t)
 	}
@@ -112,7 +127,12 @@ func center(s string, width int) string {
 var displayNames = map[string]string{"audiobookbay": "AudioBookBay", "abooklink": "abook.link", "althub": "altHUB", "nzbgeek": "NZBgeek", "dognzb": "DOGnzb", "qbittorrent": "qBittorrent", "sabnzbd": "SABnzbd"}
 
 // displayName is a source or downloader as the user knows it.
-func displayName(name string) string {
+func (m App) displayName(name string) string {
+	for _, src := range m.svc.Sources {
+		if src.Name == name && src.Label != "" {
+			return src.Label
+		}
+	}
 	if d, ok := displayNames[name]; ok {
 		return d
 	}

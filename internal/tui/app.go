@@ -62,7 +62,7 @@ func (m App) WithServices(ctx context.Context, svc Services) App {
 	return m
 }
 
-func (m App) style() style { return style{noColor: m.noColor} }
+func (m App) style() style { return style{noColor: m.noColor, sources: m.svc.Sources} }
 
 // Init starts the first poll through Update, which records it as running.
 func (m App) Init() tea.Cmd {
@@ -391,7 +391,7 @@ func (m App) footer() []string {
 	case m.screen == screenDownloads && m.downloads.confirm != "":
 		item, _ := m.downloads.targetItem()
 		action := m.downloads.confirm
-		lines = prompt(m.width, strings.ToUpper(action[:1])+action[1:], item.Title, "on "+displayName(item.Backend), "y "+action+" · any other key cancels")
+		lines = prompt(m.width, strings.ToUpper(action[:1])+action[1:], item.Title, "on "+m.displayName(item.Backend), "y "+action+" · any other key cancels")
 	case m.toast != "":
 		return []string{st.accent(m.toast)}
 	case m.screen == screenHome:
@@ -523,7 +523,7 @@ func (m App) sourcesLines() []string {
 		if detail != "" && configured {
 			state += st.dim(" · " + detail)
 		}
-		return "  " + fit(displayName(name), 15) + state
+		return "  " + fit(m.displayName(name), 15) + state
 	}
 	source := func(name string) string {
 		status, ok := m.home.sources[name]

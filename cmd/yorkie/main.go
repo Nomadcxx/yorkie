@@ -72,9 +72,10 @@ func run() int {
 	kitty := !noColor && cover.Detect(cfg.CoverProtocol, os.Getenv)
 	app := tui.NewApp(cfg, noColor).WithServices(ctx, tui.Services{
 		Catalog: svc.Catalog, Dispatcher: svc.Dispatcher, Queue: svc.Queue, Controls: svc.Controls,
-		Covers: cover.NewCache(cfg.CoverCache),
-		Kitty:  kitty,
-		Open:   tui.OpenURL,
+		Covers:  cover.NewCache(cfg.CoverCache),
+		Kitty:   kitty,
+		Open:    tui.OpenURL,
+		Sources: sourceInfos(cfg),
 	})
 	_, err = tea.NewProgram(app, tea.WithContext(ctx)).Run()
 	if kitty {
