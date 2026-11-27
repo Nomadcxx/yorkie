@@ -208,6 +208,7 @@ func TestValidationRules(t *testing.T) {
 	clearEnv(t)
 	tests := []struct{ fragment, key string }{
 		{"[downloaders.sabnzbd]\nurl = \"ftp://news.invalid\"\n", "downloaders.sabnzbd.url"},
+		{"[downloaders.sabnzbd]\nurl = \"https://sab.invalid\"\n", "downloaders.sabnzbd.api_key"},
 		{"[downloaders.qbittorrent]\nusername = \"admin\"\n", "downloaders.qbittorrent"},
 		{"[library.audiobookshelf]\nurl = \"https://shelf.invalid\"\n", "library.audiobookshelf"},
 		{"[downloaders.sabnzbd]\npath_root = \"media\"\n", "downloaders.sabnzbd.path_root"},
@@ -318,6 +319,7 @@ func TestEnvironmentOverridesFixedServices(t *testing.T) {
 	if cfg.SABnzbdAPIKey != "file-key" || cfg.Indexers[0].URL != "https://api.file.althub.invalid" {
 		t.Fatal("file values overridden without environment")
 	}
+	t.Setenv("SABNZBD_URL", "http://sab.invalid")
 	t.Setenv("SABNZBD_API_KEY", "env-key")
 	t.Setenv("ALTHUB_URL", "https://api.env.althub.invalid")
 	t.Setenv("ALTHUB_API_KEY", "env-althub-key")

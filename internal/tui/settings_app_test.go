@@ -354,8 +354,8 @@ func TestRebuildFailureKeepsOldServices(t *testing.T) {
 	if got := a.displayName("audiobookbay"); got != "Original" {
 		t.Fatalf("a failed rebuild replaced the sources: %q", got)
 	}
-	if !strings.Contains(a.View().Content, "downloader unreachable") {
-		t.Fatalf("the rebuild error was not shown:\n%s", a.View().Content)
+	if !strings.Contains(a.View().Content, "Saved; services not rebuilt: downloader unreachable") {
+		t.Fatalf("the rebuild error was not shown with the save-first toast:\n%s", a.View().Content)
 	}
 }
 

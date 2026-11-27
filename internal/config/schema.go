@@ -265,6 +265,7 @@ func (c *Config) Validate() error {
 	}
 	for _, p := range []struct{ urlKey, keyKey, url, apiKey string }{
 		{"library.audiobookshelf.url", "library.audiobookshelf.api_key", c.AudiobookshelfURL, c.AudiobookshelfAPIKey},
+		{"downloaders.sabnzbd.url", "downloaders.sabnzbd.api_key", c.SABnzbdURL, c.SABnzbdAPIKey},
 	} {
 		if (p.url == "") != (p.apiKey == "") {
 			return fmt.Errorf("%s and %s must be set together", p.urlKey, p.keyKey)

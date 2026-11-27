@@ -523,6 +523,7 @@ func TestSavePromptWraps(t *testing.T) {
 	s.draft.BayURL = "https://audiobookbay.lu/"
 	s.draft.QBittorrentURL = "http://localhost:8085"
 	s.draft.SABnzbdURL = "http://localhost:9999"
+	s.draft.SABnzbdAPIKey = "key"
 	s.draft.AudiobookshelfURL = "http://127.0.0.1:13378"
 	s.draft.AudiobookshelfAPIKey = "key"
 	pressSettings(t, &s, svc, "ctrl+s")

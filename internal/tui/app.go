@@ -470,8 +470,10 @@ func (m App) updateSettings(msg tea.KeyPressMsg) (App, tea.Cmd) {
 }
 
 // applied adopts a saved config: it rebuilds the services around it and
-// repaints the screen. A failed rebuild keeps everything as it was; rebuild
-// errors never carry secrets.
+// repaints the screen. A failed rebuild keeps the running services as they
+// were and says so — the file on disk already holds the new config, so the
+// toast must not read like the save failed. Rebuild errors never carry
+// secrets.
 func (m App) applied(cfg *config.Config) (App, tea.Cmd) {
 	if m.svc.Rebuild == nil {
 		m.config = cfg
@@ -480,7 +482,7 @@ func (m App) applied(cfg *config.Config) (App, tea.Cmd) {
 	}
 	out, err := m.svc.Rebuild(m.ctx, cfg)
 	if err != nil {
-		return m.notify(err.Error())
+		return m.notify("Saved; services not rebuilt: " + err.Error())
 	}
 	if m.results.cancel != nil {
 		m.results.cancel()
