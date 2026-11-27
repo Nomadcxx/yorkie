@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/Nomadcxx/yorkie/internal/cli"
 )
 
 // --version prints the build version on stdout and exits 0 before any
@@ -56,5 +59,59 @@ func TestFlagExitCodes(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "-config") {
 		t.Errorf("--help stderr = %q, want the usage", stderr.String())
+	}
+}
+
+// A CLI subcommand on a machine with no configuration says how to start
+// instead of opening the store and services a first run has not set up yet.
+func TestCLIWithoutConfigSaysRunSetup(t *testing.T) {
+	for _, dir := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "HOME"} {
+		t.Setenv(dir, t.TempDir())
+	}
+	for _, args := range [][]string{
+		{"search", "dune"},
+		{"latest", "history"},
+		{"details", "abooklink:1"},
+		{"download", "--yes", "abooklink:1"},
+		{"release", "--yes", "abooklink:1"},
+		{"queue"},
+		{"pause", "qbittorrent:1"},
+		{"resume", "qbittorrent:1"},
+		{"doctor"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 1 {
+			t.Errorf("%v exit code = %d, want 1 (stderr = %q)", args, code, stderr.String())
+		}
+		if got := strings.TrimSpace(stderr.String()); got != "No configuration yet: run yorkie setup" {
+			t.Errorf("%v stderr = %q, want the setup message", args, got)
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("%v stdout = %q, want empty", args, stdout.String())
+		}
+	}
+	// migrate-env is exempt: it runs before the configuration is loaded.
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"migrate-env"}, &stdout, &stderr); code != 2 {
+		t.Errorf("migrate-env exit code = %d, want 2", code)
+	}
+	if strings.Contains(stderr.String(), "No configuration yet") {
+		t.Errorf("migrate-env stderr = %q, want its own flag error", stderr.String())
+	}
+}
+
+// The usage lists setup, which main handles before the CLI dispatch: cli.Run
+// never sees it, so an unknown command there still prints the usage.
+func TestSetupIsACommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := cli.Run(context.Background(), []string{"setup"}, cli.Services{}, &stdout, &stderr); code != 2 {
+		t.Errorf("cli.Run exit code = %d, want 2 (setup runs in main)", code)
+	}
+	usage := stderr.String()
+	if !strings.Contains(usage, "setup") {
+		t.Errorf("usage does not list setup:\n%s", usage)
+	}
+	if !strings.Contains(usage, "edit the configuration in a guided screen") {
+		t.Errorf("usage setup description missing:\n%s", usage)
 	}
 }

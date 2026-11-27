@@ -77,6 +77,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	noColor := os.Getenv("NO_COLOR") != ""
+
+	if len(args) == 1 && args[0] == "setup" {
+		// Setup edits the configuration alone. A fresh machine has no
+		// database and no sources yet, so nothing else is built.
+		svc := tui.Services{Probe: probe, Save: saveSettings(*envPath != "")}
+		done, err := tea.NewProgram(tui.NewSetup(cfg, noColor, svc), tea.WithContext(ctx)).Run()
+		if err != nil && ctx.Err() == nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if coder, ok := done.(interface{ ExitCode() int }); ok {
+			return coder.ExitCode()
+		}
+		return 0
+	}
+	if len(args) > 0 && !cfg.Exists {
+		// A command without a saved configuration can only fail; the TUI
+		// may still start, since it opens on the setup screen.
+		fmt.Fprintln(stderr, "No configuration yet: run yorkie setup")
+		return 1
+	}
+
 	svc, err := services(ctx, cfg)
 	if svc.DB != nil {
 		defer svc.DB.Close()
@@ -88,7 +111,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		return cli.Run(ctx, args, svc, stdout, stderr)
 	}
-	noColor := os.Getenv("NO_COLOR") != ""
 	// Placeholders carry the image id in their colour, so NO_COLOR disables covers.
 	kitty := !noColor && cover.Detect(cfg.CoverProtocol, os.Getenv)
 	tuiSvc := tui.Services{

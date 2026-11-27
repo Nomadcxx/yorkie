@@ -29,6 +29,7 @@ const usage = `Usage: yorkie [--config PATH] [--env-file PATH] [COMMAND]
   pause [--json] BACKEND:ID         pause one download
   resume [--json] BACKEND:ID        resume one download
   doctor [--json]                   check configuration and services without changing them
+  setup                             edit the configuration in a guided screen
   migrate-env                       write config.toml from a .env (requires --env-file)
 
 Exit status: 0 success, 1 failure, 2 usage error.`
