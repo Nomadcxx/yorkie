@@ -244,7 +244,10 @@ func TestSyntaxErrorHidesValue(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	clearEnv(t)
-	tests := []struct{ name, body string; wants []string }{
+	tests := []struct {
+		name, body string
+		wants      []string
+	}{
 		{"syntax", "[sources.audiobookbay]\nurl = \"https://audiobookbay.lu/\"\npassword = s3cretvalue\n",
 			[]string{"line 3", "sources.audiobookbay.password"}},
 		{"type", "[[indexers]]\nname = \"custom\"\nurl = \"https://api.custom.invalid\"\napi_key = \"k\"\ncategories = \"not-a-list\"\n",

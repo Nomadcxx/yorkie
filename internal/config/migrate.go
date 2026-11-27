@@ -35,13 +35,13 @@ func MigrateFile(path string) error {
 		return err
 	}
 	dir := filepath.Dir(path)
-	replacement, err := writePrivate(dir, migrated)
+	replacement, err := writePrivate(dir, filepath.Base(path), migrated)
 	if err != nil {
 		return fmt.Errorf("stage configuration: %w", err)
 	}
 	defer os.Remove(replacement)
 
-	oldCopy, err := writePrivate(dir, original)
+	oldCopy, err := writePrivate(dir, filepath.Base(path), original)
 	if err != nil {
 		return fmt.Errorf("stage configuration backup: %w", err)
 	}
@@ -78,8 +78,13 @@ func MigrateFile(path string) error {
 	return folder.Sync()
 }
 
-func writePrivate(dir string, data []byte) (string, error) {
-	file, err := os.CreateTemp(dir, ".env.*.tmp")
+// writePrivate stages data in a hidden temporary file next to the file named
+// base, and returns its path. CreateTemp makes it at mode 600.
+func writePrivate(dir, base string, data []byte) (string, error) {
+	if !strings.HasPrefix(base, ".") {
+		base = "." + base
+	}
+	file, err := os.CreateTemp(dir, base+".*.tmp")
 	if err != nil {
 		return "", err
 	}

@@ -1,0 +1,70 @@
+# Yorkie configuration. Edit here or in Yorkie (F5 Settings, or `yorkie setup`).
+# Yorkie rewrites this file when you save from the app; your own comments are not kept.
+
+[sources.abooklink]
+url = {{quote .AbookURL}}
+username = {{quote .AbookUsername}}
+password = {{quote .AbookPassword}}
+
+[sources.audiobookbay]
+url = {{quote .BayURL}}
+username = {{quote .BayUsername}}
+password = {{quote .BayPassword}}            # needed only to fetch torrents
+{{range .Indexers}}
+[[indexers]]
+name = {{quote .Name}}          # lower-case id stored with each result; cannot change later
+label = {{quote .Label}}         # shown in the list
+url = {{quote .URL}}
+api_key = {{quote .APIKey}}
+categories = {{ints .Categories}}      # Newznab audiobook category
+{{if .Colour}}colour = {{colour .Colour}}             # optional: 0–255 or "#rrggbb"
+{{end}}{{end}}
+[downloaders.qbittorrent]
+url = {{quote .QBittorrentURL}}
+username = {{quote .QBittorrentUsername}}
+password = {{quote .QBittorrentPassword}}
+category = {{quote .QBittorrentCategory}}
+path_root = {{quote .QBittorrentPathRoot}}
+
+[downloaders.sabnzbd]
+url = {{quote .SABnzbdURL}}
+api_key = {{quote .SABnzbdAPIKey}}
+username = {{quote .SABnzbdUsername}}            # only for a proxy in front of SABnzbd
+password = {{quote .SABnzbdPassword}}
+category = {{quote .SABnzbdCategory}}
+path_root = {{quote .SABnzbdPathRoot}}
+
+[library.audiobookshelf]
+url = {{quote .AudiobookshelfURL}}
+api_key = {{quote .AudiobookshelfAPIKey}}
+library_id = {{quote .AudiobookshelfLibraryID}}
+path_root = {{quote .AudiobookshelfPathRoot}}
+
+[display]
+covers = {{printf "%s" .CoverProtocol | quote}}          # auto, kitty or none
+
+[theme]                  # 0–255 or "#rrggbb"; defaults are today's palette
+list = {{colours .Theme.List}}
+details = {{colours .Theme.Details}}
+accent = {{colour .Theme.Accent}}
+header = {{colour .Theme.Header}}
+label = {{colour .Theme.Label}}
+title = {{colour .Theme.Title}}
+good = {{colour .Theme.Good}}
+warn = {{colour .Theme.Warn}}
+bad = {{colour .Theme.Bad}}
+
+[theme.sources]
+{{range sorted .Theme.Sources}}{{key .}} = {{colour (index $.Theme.Sources .)}}
+{{end}}
+[keys]
+search = {{quote .Keys.Search}}
+download = {{quote .Keys.Download}}
+open_source = {{quote .Keys.OpenSource}}
+open_cover = {{quote .Keys.OpenCover}}
+refresh = {{quote .Keys.Refresh}}
+pause = {{quote .Keys.Pause}}
+resume = {{quote .Keys.Resume}}
+filter_backend = {{quote .Keys.FilterBackend}}
+filter_state = {{quote .Keys.FilterState}}
+quit = {{quote .Keys.Quit}}
