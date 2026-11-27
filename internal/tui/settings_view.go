@@ -73,6 +73,16 @@ func (s settingsModel) view(width, height int, st style) []string {
 		notes = notes[:len(notes)-1]
 	}
 	pane := height - len(notes)
+	// The Theme section previews the draft colours if there is room for
+	// the boxes and a usable form above them.
+	var preview []string
+	if s.section == secTheme && !s.listFocus {
+		preview = s.themePreview(width, st)
+		if pane-len(preview) < 10 {
+			preview = nil
+		}
+	}
+	pane -= len(preview)
 	var out []string
 	if width >= settingsWide {
 		lw := settingsListWidth
@@ -87,6 +97,7 @@ func (s settingsModel) view(width, height int, st style) []string {
 	} else {
 		out = st.panel(settingsSections[s.section].name, s.formLines(width-2, pane-2, st), width, pane, true, st.p.details)
 	}
+	out = append(out, preview...)
 	return append(out, notes...)
 }
 
@@ -101,14 +112,51 @@ func (s settingsModel) noteLines(width int, st style) []string {
 	case confirmDelete:
 		text = "Remove " + s.confirmText + "? y/n"
 	default:
-		if s.err == "" {
+		switch {
+		case s.err != "":
+			text, paint = s.err, st.bad
+		case s.welcome != "" && s.capture == nil:
+			// The first-run note rests under the panels.
+			text, paint = s.welcome, st.dim
+		default:
 			return nil
 		}
-		text, paint = s.err, st.bad
 	}
 	var out []string
 	for _, line := range wrapLines(text, width, 3) {
 		out = append(out, fit(paint(line), width))
+	}
+	return out
+}
+
+// themePreview draws the two panel hues as the draft's theme would render
+// them: sample list rows in the list box and a title and label line in the
+// details box. It returns nil when the terminal is too narrow for two
+// readable boxes, and falls back to the palette in use when a draft colour
+// does not parse.
+func (s settingsModel) themePreview(width int, st style) []string {
+	const previewMin = 56 // two boxes of at least (4+8) cells plus labels
+	if width < previewMin {
+		return nil
+	}
+	p, err := newPalette(s.draft.Theme, nil)
+	if err != nil {
+		p = st.p
+	}
+	pst := style{noColor: st.noColor, p: p}
+	lw := width / 2
+	rw := width - lw - 1
+	list := pst.box("List", []string{
+		" Dune — Frank Herbert",
+		pst.dim(" Hyperion — Dan Simmons"),
+	}, lw, false, p.list)
+	details := pst.box("Details", []string{
+		pst.sgr(p.title, " Dune — Frank Herbert"),
+		pst.sgr(p.label, " abook.link · AudiobookBay · unabridged"),
+	}, rw, false, p.details)
+	var out []string
+	for i := range list {
+		out = append(out, fit(list[i]+" "+details[i], width))
 	}
 	return out
 }
@@ -221,6 +269,9 @@ func (s settingsModel) rowLine(r settingsRow, focused bool, labelW, width int, s
 func (s settingsModel) rowValue(r settingsRow, valueW int, st style) string {
 	f := r.f
 	v := f.value(s.draft, r.ix)
+	if e := s.capture; e != nil && e.f == f && e.ix == r.ix {
+		return st.accent("press a key…")
+	}
 	if e := s.editing; e != nil && e.f == f && e.ix == r.ix {
 		if e.deferred {
 			v = e.buf

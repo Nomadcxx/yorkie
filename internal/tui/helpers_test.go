@@ -115,7 +115,7 @@ func newHarness(t *testing.T, width int, entries ...catalog.Entry) *harness {
 // empty Keys keeps the defaults.
 func newHarnessKeys(t *testing.T, width int, keys config.Keys, entries ...catalog.Entry) *harness {
 	h := &harness{t: t, catalog: &fakeCatalog{entries: entries, sources: map[string]catalog.SourceStatus{}}, dispatch: &fakeDispatcher{}, queue: &fakeQueue{}, control: &fakeControl{}}
-	app := NewApp(&config.Config{CoverProtocol: config.CoverNone, QBittorrentCategory: "AUDIOBOOK", SABnzbdCategory: "audio", Keys: keys}, true).WithServices(context.Background(), Services{
+	app := NewApp(&config.Config{Exists: true, CoverProtocol: config.CoverNone, QBittorrentCategory: "AUDIOBOOK", SABnzbdCategory: "audio", Keys: keys}, true).WithServices(context.Background(), Services{
 		Catalog: h.catalog, Dispatcher: h.dispatch, Queue: h.queue, Covers: noCovers{},
 		Controls: map[string]queue.Controller{"qbittorrent": h.control, "sabnzbd": h.control},
 		Open:     func(string) error { return nil },
@@ -171,7 +171,7 @@ func (h *harness) press(keys ...string) {
 }
 
 func keyMsg(k string) tea.KeyPressMsg {
-	special := map[string]rune{"enter": tea.KeyEnter, "esc": tea.KeyEscape, "up": tea.KeyUp, "down": tea.KeyDown, "f1": tea.KeyF1, "f2": tea.KeyF2, "f3": tea.KeyF3, "f4": tea.KeyF4, "tab": tea.KeyTab, "backspace": tea.KeyBackspace, "delete": tea.KeyDelete}
+	special := map[string]rune{"enter": tea.KeyEnter, "esc": tea.KeyEscape, "up": tea.KeyUp, "down": tea.KeyDown, "f1": tea.KeyF1, "f2": tea.KeyF2, "f3": tea.KeyF3, "f4": tea.KeyF4, "f5": tea.KeyF5, "tab": tea.KeyTab, "backspace": tea.KeyBackspace, "delete": tea.KeyDelete}
 	if code, ok := special[k]; ok {
 		return tea.KeyPressMsg(tea.Key{Code: code})
 	}

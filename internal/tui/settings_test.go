@@ -456,8 +456,9 @@ func TestSettingsHints(t *testing.T) {
 	}
 }
 
-// Enter and space both open the editor on text, secret, colour and key
-// rows; the secret editor still starts from an empty value; choices cycle.
+// Enter and space both open the editor on text, secret and colour rows;
+// key rows arm press-to-capture instead. The secret editor still starts
+// from an empty value, and choices cycle.
 func TestSpaceOpensEditor(t *testing.T) {
 	cfg := config.Default()
 	cfg.SABnzbdAPIKey = "abcdef123456"
@@ -491,7 +492,14 @@ func TestSpaceOpensEditor(t *testing.T) {
 	s.section, s.field = secTheme, 0
 	openAt("colour")
 	s.section, s.field = secKeys, 0
-	openAt("key")
+	pressSettings(t, &s, svc, "enter")
+	if s.editing != nil || s.capture == nil {
+		t.Fatalf("enter on a key row must arm capture, not open an editor (editing %v, capture %v)", s.editing != nil, s.capture != nil)
+	}
+	pressSettings(t, &s, svc, "esc")
+	if s.capture != nil {
+		t.Fatal("esc did not cancel the capture")
+	}
 	s.section, s.field = secDisplay, 0
 	pressSettings(t, &s, svc, "space")
 	if s.editing != nil {
@@ -603,5 +611,12 @@ func TestPasteIntoFields(t *testing.T) {
 	s, _ = s.update(tea.PasteMsg{Content: "user"}, svc)
 	if s.editing != nil || s.draft.AbookUsername != "" {
 		t.Fatal("paste edited from the section pane")
+	}
+	// Key rows capture a press instead; a paste does nothing to them.
+	s.listFocus = false
+	s.section, s.field = secKeys, 0
+	s, _ = s.update(tea.PasteMsg{Content: "enter"}, svc)
+	if s.editing != nil || s.capture != nil || s.draft.Keys.Search != config.Default().Keys.Search {
+		t.Fatal("paste edited a key row")
 	}
 }

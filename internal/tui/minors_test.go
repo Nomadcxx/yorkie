@@ -137,7 +137,7 @@ func (q *blockingQueue) Refresh(ctx context.Context) queue.Snapshot {
 func TestInitPollIsNotDuplicated(t *testing.T) {
 	q := &blockingQueue{block: make(chan struct{})}
 	t.Cleanup(func() { close(q.block) })
-	app := NewApp(&config.Config{CoverProtocol: config.CoverNone}, true).WithServices(context.Background(), Services{Queue: q})
+	app := NewApp(&config.Config{Exists: true, CoverProtocol: config.CoverNone}, true).WithServices(context.Background(), Services{Queue: q})
 	h := &harness{t: t, model: app}
 	h.send(tea.WindowSizeMsg{Width: 120, Height: 30})
 	h.run(app.Init())

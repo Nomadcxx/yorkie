@@ -206,7 +206,7 @@ func TestTabCyclesScreens(t *testing.T) {
 		t.Fatalf("tab on Results: screen %d, details focused %v", a.screen, a.results.detail)
 	}
 	h.press("f3")
-	for _, want := range []int{screenSources, screenHome} {
+	for _, want := range []int{screenSources, screenSettings, screenHome} {
 		h.press("tab")
 		if got := h.app().screen; got != want {
 			t.Fatalf("tab: screen %d, want %d", got, want)

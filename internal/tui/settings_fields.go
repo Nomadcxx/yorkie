@@ -254,8 +254,8 @@ func themeFields() []settingsField {
 	}
 }
 
-// keyFields list the rebindable actions; Task 12 adds press-to-capture, for
-// now they edit like text.
+// keyFields list the rebindable actions. Task 12 binds them by press: enter
+// or space arms a capture and the next key is stored, never typed.
 func keyFields() []settingsField {
 	key := func(label string, at func(k *config.Keys) *string) settingsField {
 		return plainField(fieldKey, label, "",

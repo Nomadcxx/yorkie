@@ -20,7 +20,7 @@ func (bigCovers) Get(context.Context, string) (image.Image, error) {
 
 func newKittyHarness(t *testing.T, entries ...catalog.Entry) *harness {
 	h := &harness{t: t, catalog: &fakeCatalog{entries: entries, sources: map[string]catalog.SourceStatus{}}, dispatch: &fakeDispatcher{}, queue: &fakeQueue{}, control: &fakeControl{}}
-	h.model = NewApp(&config.Config{CoverProtocol: config.CoverKitty}, false).WithServices(context.Background(), Services{
+	h.model = NewApp(&config.Config{Exists: true, CoverProtocol: config.CoverKitty}, false).WithServices(context.Background(), Services{
 		Catalog: h.catalog, Dispatcher: h.dispatch, Queue: h.queue, Covers: bigCovers{}, Kitty: true,
 		Controls: map[string]queue.Controller{}, Open: func(string) error { return nil },
 	})

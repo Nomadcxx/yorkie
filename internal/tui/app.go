@@ -19,13 +19,20 @@ const (
 	screenResults
 	screenDownloads
 	screenSources
+	screenSettings
 )
 
 var (
-	tabs = [...]string{"F1 Home", "F2 Results", "F3 Downloads", "F4 Sources"}
-	// tabKeys switch screens: F1–F4 by position, Tab and Shift+Tab in turn.
-	tabKeys = []string{"f1", "f2", "f3", "f4", "tab", "shift+tab"}
+	tabs = [...]string{"F1 Home", "F2 Results", "F3 Downloads", "F4 Sources", "F5 Settings"}
+	// tabKeys switch screens: F1–F5 by position, Tab and Shift+Tab in turn.
+	tabKeys = []string{"f1", "f2", "f3", "f4", "f5", "tab", "shift+tab"}
+	// fKeys are the function keys alone: they switch screens even while the
+	// settings model is editing or capturing a key.
+	fKeys = tabKeys[:5]
 )
+
+// firstRunWelcome is the note the settings screen shows until the first save.
+const firstRunWelcome = "Welcome to Yorkie. Set up at least one source and one downloader, then save with Ctrl+S."
 
 type App struct {
 	config        *config.Config
@@ -45,9 +52,14 @@ type App struct {
 	home      homeModel
 	results   resultsModel
 	downloads downloadsModel
+	// settings edits the configuration, F5; its draft survives tab switches.
+	settings settingsModel
 
 	// quitting holds a quit that waits for y while a submission is in flight.
 	quitting bool
+	// discarding holds a quit from Settings that waits for y while the
+	// draft is dirty.
+	discarding bool
 
 	polling        bool
 	pollGeneration int
@@ -109,7 +121,13 @@ func NewApp(cfg *config.Config, noColor bool) App {
 	if cfg != nil {
 		keys = cfg.Keys
 	}
-	return App{config: cfg, ctx: context.Background(), width: 80, height: 24, noColor: noColor, pal: themePalette(cfg, nil), keys: newBindings(keys), results: resultsModel{title: "No search yet"}}
+	m := App{config: cfg, ctx: context.Background(), width: 80, height: 24, noColor: noColor, pal: themePalette(cfg, nil), keys: newBindings(keys), settings: newSettings(cfg), results: resultsModel{title: "No search yet"}}
+	if cfg != nil && !cfg.Exists {
+		// With nothing on disk yet, the first screen is the setup form.
+		m.screen = screenSettings
+		m.settings.welcome = firstRunWelcome
+	}
+	return m
 }
 
 func (m App) WithServices(ctx context.Context, svc Services) App {
@@ -273,8 +291,21 @@ func (m App) update(msg tea.Msg) (App, tea.Cmd) {
 		if msg.id == m.toastID {
 			m.toast = ""
 		}
+	case probeDoneMsg:
+		var cmd tea.Cmd
+		m.settings, cmd = m.settings.update(msg, m.svc)
+		return m, cmd
+	case settingsSavedMsg:
+		m.settings, _ = m.settings.update(msg, m.svc)
+		if msg.err != nil {
+			return m, nil // the model already shows the save error
+		}
+		return m.applied(msg.cfg)
 	case tea.PasteMsg:
-		if m.editing || (m.screen == screenHome && m.home.focus == focusSearch) {
+		switch {
+		case m.screen == screenSettings:
+			m.settings, _ = m.settings.update(msg, m.svc)
+		case m.editing || (m.screen == screenHome && m.home.focus == focusSearch):
 			m.addInput(msg.Content)
 		}
 	case tea.KeyPressMsg:
@@ -323,7 +354,17 @@ func (m App) key(msg tea.KeyPressMsg) (App, tea.Cmd) {
 		}
 		return m, nil
 	}
-	if m.screen == screenHome && !slices.Contains(tabKeys[:4], key) {
+	if m.discarding {
+		m.discarding = false
+		if key == "y" {
+			return m.quit()
+		}
+		if !slices.Contains(fKeys, key) {
+			return m, nil
+		}
+		// F-keys still switch screens; the prompt simply drops.
+	}
+	if m.screen == screenHome && !slices.Contains(fKeys, key) {
 		return m.updateHome(msg)
 	}
 	if m.editing {
@@ -345,8 +386,18 @@ func (m App) key(msg tea.KeyPressMsg) (App, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.screen == screenSettings {
+		// The settings model owns keys while it is engaged: an open editor,
+		// a prompt, an armed capture or the section pane. At rest, Tab and
+		// Shift+Tab keep cycling screens; F-keys always switch tabs.
+		s := m.settings
+		engaged := s.editing != nil || s.capture != nil || s.confirming != confirmNone || s.listFocus
+		if engaged || !slices.Contains(tabKeys, key) {
+			return m.updateSettings(msg)
+		}
+	}
 	switch {
-	case slices.Contains(tabKeys, key) && (m.screen != screenResults || slices.Contains(tabKeys[:4], key)):
+	case slices.Contains(tabKeys, key) && (m.screen != screenResults || slices.Contains(fKeys, key)):
 		// Leaving a screen cancels its pending prompt; it never confirms one.
 		m.results.confirm, m.downloads.confirm, m.downloads.target = nil, "", ""
 	case m.screen == screenResults && m.results.confirm != nil:
@@ -355,7 +406,7 @@ func (m App) key(msg tea.KeyPressMsg) (App, tea.Cmd) {
 		return m.answerControl(key)
 	}
 	switch key {
-	case "f1", "f2", "f3", "f4":
+	case "f1", "f2", "f3", "f4", "f5":
 		return m.show(slices.Index(tabKeys, key))
 	case "tab", "shift+tab":
 		if m.screen == screenResults {
@@ -391,6 +442,72 @@ func (m App) key(msg tea.KeyPressMsg) (App, tea.Cmd) {
 		m.screen = screenHome
 	}
 	return m, nil
+}
+
+// updateSettings gives a key to the settings model: it navigates, edits and
+// saves. At rest, its quit key leaves (asking first when the draft is dirty)
+// and esc goes Home; a prompt or an open editor keeps them.
+func (m App) updateSettings(msg tea.KeyPressMsg) (App, tea.Cmd) {
+	s := m.settings
+	if s.editing == nil && s.confirming == confirmNone && s.capture == nil {
+		switch {
+		case m.keys.action(msg.String()) == "quit":
+			if s.dirty() {
+				m.discarding = true
+				return m, nil
+			}
+			return m.askQuit()
+		case msg.String() == "esc" && !s.consumesEsc():
+			m.screen = screenHome
+			return m, nil
+		}
+	}
+	var cmd tea.Cmd
+	m.settings, cmd = s.update(msg, m.svc)
+	return m, cmd
+}
+
+// applied adopts a saved config: it rebuilds the services around it and
+// repaints the screen. A failed rebuild keeps everything as it was; rebuild
+// errors never carry secrets.
+func (m App) applied(cfg *config.Config) (App, tea.Cmd) {
+	if m.svc.Rebuild == nil {
+		m.config = cfg
+		m.settings.welcome = ""
+		return m.notify("Settings saved")
+	}
+	out, err := m.svc.Rebuild(m.ctx, cfg)
+	if err != nil {
+		return m.notify(err.Error())
+	}
+	if m.results.cancel != nil {
+		m.results.cancel()
+		m.results.loading = false
+	}
+	// The settings seams are not rebuilt from the config: a Services that
+	// omits one keeps the old one. Kitty comes from the new config.
+	if out.Covers == nil {
+		out.Covers = m.svc.Covers
+	}
+	if out.Open == nil {
+		out.Open = m.svc.Open
+	}
+	if out.Probe == nil {
+		out.Probe = m.svc.Probe
+	}
+	if out.Save == nil {
+		out.Save = m.svc.Save
+	}
+	if out.Rebuild == nil {
+		out.Rebuild = m.svc.Rebuild
+	}
+	m.svc = out
+	m.config = cfg
+	m.settings.welcome = ""
+	// Sources carry their own colours, and the bound keys may have moved.
+	m.pal = themePalette(cfg, out.Sources)
+	m.keys = newBindings(cfg.Keys)
+	return m.notify("Settings saved")
 }
 
 // show switches to screen and starts what it needs.
@@ -459,6 +576,8 @@ func (m App) footer() []string {
 	switch {
 	case m.quitting:
 		lines = append(wrap("A download is still being sent and may be left unresolved.", m.width), "Quit anyway? y quit · any other key cancels")
+	case m.discarding:
+		lines = []string{"Discard unsaved settings? y/n"}
 	case m.screen == screenResults && m.results.confirm != nil:
 		lines = m.confirmPrompt()
 	case m.screen == screenDownloads && m.downloads.confirm != "":
@@ -467,6 +586,8 @@ func (m App) footer() []string {
 		lines = prompt(m.width, strings.ToUpper(action[:1])+action[1:], item.Title, "on "+m.displayName(item.Backend), "y "+action+" · any other key cancels")
 	case m.toast != "":
 		return []string{st.accent(m.toast)}
+	case m.screen == screenSettings:
+		return []string{st.dim(m.settings.hints())}
 	case m.screen == screenHome:
 		return []string{center(st.dim(m.hints()), m.width)}
 	default:
@@ -527,6 +648,8 @@ func (m App) View() tea.View {
 		body = m.downloadsLines(m.width, height)
 	case screenSources:
 		body = m.sourcesLines()
+	case screenSettings:
+		body = m.settings.view(m.width, height, st)
 	}
 
 	lines := []string{bar}

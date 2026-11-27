@@ -115,7 +115,7 @@ func TestQWithPromptOpenCancelsWithoutQuitting(t *testing.T) {
 // A3: Esc goes Home from Downloads, as it does from Sources and Results.
 func TestEscReturnsHomeFromEveryScreen(t *testing.T) {
 	h := newHarness(t, 120, entry("a", "First"))
-	for _, screen := range []string{"f2", "f3", "f4"} {
+	for _, screen := range []string{"f2", "f3", "f4", "f5"} {
 		h.press(screen, "esc")
 		if got := h.app().screen; got != screenHome {
 			t.Errorf("esc from %s: screen %d, want Home", screen, got)

@@ -26,6 +26,9 @@ type settingsModel struct {
 	open int
 
 	editing *settingsEdit
+	// capture is the armed press-to-capture editor of a key row. It uses
+	// the same slot shape as an edit: no field is being typed into.
+	capture *settingsEdit
 
 	results map[string]probeResult // by service target
 	pending map[string]int         // target -> in-flight request id
@@ -34,7 +37,9 @@ type settingsModel struct {
 	err         string
 	confirming  int // confirmNone, confirmSave or confirmDelete
 	confirmText string
-	deleteIdx   int
+	// welcome is the first-run note under the panels, cleared on a save.
+	welcome   string
+	deleteIdx int
 }
 
 // probeResult is one service test. tested is the draft the probe ran with;
@@ -142,6 +147,7 @@ func (s settingsModel) update(msg tea.Msg, svc Services) (settingsModel, tea.Cmd
 		s.saved = msg.cfg
 		s.draft = copySettings(msg.cfg)
 		s.editing = nil
+		s.capture = nil
 		s.err = ""
 		return s, nil
 	case tea.PasteMsg:
@@ -172,7 +178,40 @@ func (s settingsModel) key(msg tea.KeyPressMsg, svc Services) (settingsModel, te
 	if s.editing != nil {
 		return s.editKey(msg, key)
 	}
+	if s.capture != nil {
+		return s.captureKey(msg, key)
+	}
 	return s.navKey(msg, key, svc)
+}
+
+// captureKey binds a key row to the pressed key. Fixed keys and keys
+// already bound to another action are refused with a message, and the
+// capture stays armed; esc cancels it.
+func (s settingsModel) captureKey(msg tea.KeyPressMsg, key string) (settingsModel, tea.Cmd) {
+	if key == "esc" {
+		s.capture = nil
+		s.err = ""
+		return s, nil
+	}
+	if slices.Contains(config.FixedKeys, key) {
+		s.err = key + " can't be rebound"
+		return s, nil
+	}
+	alias := s.draft.Keys.CoverAlias()
+	for _, r := range s.rows() {
+		if r.f == nil || r.f == s.capture.f || r.f.kind != fieldKey {
+			continue
+		}
+		other := r.f.value(s.draft, r.ix)
+		if other == key || (r.f.label == "Open cover" && alias != "" && alias == key) {
+			s.err = key + " is taken by " + r.f.label
+			return s, nil
+		}
+	}
+	_ = s.capture.f.store(s.draft, s.capture.ix, key)
+	s.capture = nil
+	s.err = ""
+	return s, nil
 }
 
 // editKey handles presses while a field editor is open.
@@ -222,7 +261,7 @@ func (s settingsModel) editKey(msg tea.KeyPressMsg, key string) (settingsModel, 
 // a pasted secret stays hidden behind its length.
 func (s settingsModel) paste(text string) settingsModel {
 	text = strings.NewReplacer("\r", "", "\n", "").Replace(text)
-	if text == "" || s.confirming != confirmNone {
+	if text == "" || s.confirming != confirmNone || s.capture != nil {
 		return s
 	}
 	if s.editing == nil {
@@ -234,7 +273,7 @@ func (s settingsModel) paste(text string) settingsModel {
 			return s
 		}
 		cur := rows[s.field]
-		if cur.f == nil || cur.list || cur.f.kind == fieldChoice {
+		if cur.f == nil || cur.list || cur.f.kind == fieldChoice || cur.f.kind == fieldKey {
 			return s
 		}
 		s.beginEdit(cur, "")
@@ -283,11 +322,9 @@ func (s settingsModel) navKey(msg tea.KeyPressMsg, key string, svc Services) (se
 	if s.listFocus {
 		switch key {
 		case "up":
-			s.section = max(s.section-1, 0)
-			s.field = 0
+			s.section, s.field, s.err = max(s.section-1, 0), 0, ""
 		case "down":
-			s.section = min(s.section+1, len(settingsSections)-1)
-			s.field = 0
+			s.section, s.field, s.err = min(s.section+1, len(settingsSections)-1), 0, ""
 		case "enter", "space", "tab":
 			s.listFocus = false
 		case "ctrl+s":
@@ -313,6 +350,9 @@ func (s settingsModel) navKey(msg tea.KeyPressMsg, key string, svc Services) (se
 		case cur.list && key == "enter":
 			s.open = cur.ix
 			s.field = cur.ix + 1
+		case cur.f != nil && cur.f.kind == fieldKey:
+			s.capture = &settingsEdit{f: cur.f, ix: cur.ix}
+			s.err = ""
 		case cur.f != nil:
 			s.beginEdit(cur, "")
 		}
@@ -344,7 +384,7 @@ func (s settingsModel) navKey(msg tea.KeyPressMsg, key string, svc Services) (se
 			s.err = ""
 		}
 	default:
-		if ch := printable(msg, key); ch != "" && cur.f != nil && !cur.list && cur.f.kind != fieldChoice {
+		if ch := printable(msg, key); ch != "" && cur.f != nil && !cur.list && cur.f.kind != fieldChoice && cur.f.kind != fieldKey {
 			s.beginEdit(cur, ch)
 		}
 	}
@@ -532,6 +572,8 @@ func (s settingsModel) hints() string {
 		return "y save · n cancel"
 	case s.confirming == confirmDelete:
 		return "y remove · n cancel"
+	case s.capture != nil:
+		return "press a key · esc cancel"
 	case s.editing != nil:
 		if s.editing.f.kind == fieldSecret {
 			return "type new value · enter save · esc cancel · ctrl+u clear"
@@ -549,6 +591,6 @@ func (s settingsModel) hints() string {
 // consumesEsc reports whether esc belongs to the model rather than to
 // leaving the screen.
 func (s settingsModel) consumesEsc() bool {
-	return s.editing != nil || s.confirming != confirmNone || s.err != "" ||
+	return s.editing != nil || s.capture != nil || s.confirming != confirmNone || s.err != "" ||
 		(s.section == secIndexers && s.open >= 0 && !s.listFocus)
 }
