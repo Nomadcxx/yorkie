@@ -234,6 +234,39 @@ func TestValidationRules(t *testing.T) {
 		if !strings.Contains(err.Error(), path) {
 			t.Errorf("error does not name the file: %v", err)
 		}
+		if !strings.Contains(err.Error(), "config.toml.bak") {
+			t.Errorf("%s: error lacks the backup hint: %v", tt.key, err)
+		}
+	}
+}
+
+func TestSyntaxErrorHidesValue(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	clearEnv(t)
+	tests := []struct{ name, body string; wants []string }{
+		{"syntax", "[sources.audiobookbay]\nurl = \"https://audiobookbay.lu/\"\npassword = s3cretvalue\n",
+			[]string{"line 3", "sources.audiobookbay.password"}},
+		{"type", "[[indexers]]\nname = \"custom\"\nurl = \"https://api.custom.invalid\"\napi_key = \"k\"\ncategories = \"not-a-list\"\n",
+			[]string{"line ", "indexers", "categories"}},
+	}
+	for _, tt := range tests {
+		path := filepath.Join(dir, "config.toml")
+		if err := os.WriteFile(path, []byte(tt.body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Load(path)
+		if err == nil {
+			t.Fatalf("%s: accepted", tt.name)
+		}
+		for _, want := range append(tt.wants, path, "config.toml.bak") {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: error lacks %q: %v", tt.name, want, err)
+			}
+		}
+		if strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), `"s"`) || strings.Contains(err.Error(), "not-a-list") {
+			t.Errorf("%s: error exposes a file value: %v", tt.name, err)
+		}
 	}
 }
 

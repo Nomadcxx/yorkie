@@ -84,10 +84,10 @@ func Load(p string) (*Config, error) {
 	if found {
 		md, err := toml.Decode(string(data), &file)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", p, err)
+			return nil, tomlError(p, err)
 		}
 		if unknown := md.Undecoded(); len(unknown) > 0 {
-			return nil, fmt.Errorf("%s: unknown key %s; Yorkie keeps the previous file in %s.bak", p, unknown[0], p)
+			return nil, fileError(p, fmt.Sprintf("unknown key %s", unknown[0]))
 		}
 	}
 	cfg := Default()
@@ -95,6 +95,9 @@ func Load(p string) (*Config, error) {
 	applyEnv(cfg)
 	cfg.normalise()
 	if err := cfg.Validate(); err != nil {
+		if found {
+			return nil, fileError(p, err.Error())
+		}
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
 	dataDir := os.Getenv("XDG_DATA_HOME")
@@ -114,6 +117,27 @@ func Load(p string) (*Config, error) {
 	cfg.DatabasePath = filepath.Join(dataDir, "yorkie", "yorkie.db")
 	cfg.CoverCache = filepath.Join(cacheDir, "yorkie", "covers")
 	return cfg, nil
+}
+
+// fileError is the shape of every load failure the config file causes: the
+// path, the problem, and a pointer at the backup Task 4's Save writes.
+func fileError(p, problem string) error {
+	return fmt.Errorf("%s: %s (Yorkie keeps the previous version in %s.bak each time it saves)", p, problem, p)
+}
+
+// tomlError rephrases a decode failure without quoting file content: the
+// library's parse message contains the first character of the offending
+// value, which may be the start of a secret. Its type errors only name a
+// line, a key path and Go types, so those are safe to carry over.
+func tomlError(p string, err error) error {
+	var pe toml.ParseError
+	if errors.As(err, &pe) {
+		if pe.LastKey == "" {
+			return fileError(p, fmt.Sprintf("line %d: invalid TOML syntax", pe.Position.Line))
+		}
+		return fileError(p, fmt.Sprintf("line %d: invalid TOML value for %s", pe.Position.Line, pe.LastKey))
+	}
+	return fileError(p, strings.TrimPrefix(err.Error(), "toml: "))
 }
 
 // merge copies the file over the defaults. Empty strings leave a default in
