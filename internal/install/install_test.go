@@ -168,6 +168,38 @@ func TestCreateDirs(t *testing.T) {
 	}
 }
 
+func TestCreateDirsKeepsTightenedFolders(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config", "yorkie")
+	data := filepath.Join(dir, "data", "yorkie")
+	cache := filepath.Join(dir, "cache", "yorkie")
+	if err := os.MkdirAll(data, 0o700); err != nil { // a folder the user tightened
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cache, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateDirs(config, data, cache); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		path string
+		mode os.FileMode
+	}{
+		{config, 0o700}, // created private
+		{data, 0o700},   // left as tight as it was
+		{cache, 0o750},
+	} {
+		info, err := os.Stat(tt.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != tt.mode {
+			t.Errorf("%s mode = %v, want %v", tt.path, info.Mode().Perm(), tt.mode)
+		}
+	}
+}
+
 func TestUninstallKeepsWhatIsNotAsked(t *testing.T) {
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "bin", "yorkie")

@@ -78,7 +78,9 @@ func BuildFromSource(ctx context.Context, repo, out, version string) error {
 }
 
 // CreateDirs makes the installer's folders: the configuration directory
-// private (existing ones are tightened to 0700), data and cache readable.
+// private (existing ones are tightened to 0700), data and cache only when
+// missing. Existing data and cache folders keep the mode the user gave them,
+// even a tighter one: the data folder holds the history database.
 func CreateDirs(config, data, cache string) error {
 	if err := os.MkdirAll(config, 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", config, err)
@@ -89,9 +91,6 @@ func CreateDirs(config, data, cache string) error {
 	for _, dir := range []string{data, cache} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("create %s: %w", dir, err)
-		}
-		if err := os.Chmod(dir, 0o755); err != nil {
-			return fmt.Errorf("share %s: %w", dir, err)
 		}
 	}
 	return nil
