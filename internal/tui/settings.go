@@ -219,8 +219,14 @@ func (s settingsModel) captureKey(msg tea.KeyPressMsg, key string) (settingsMode
 // prompt cancels unanswered.
 func (s settingsModel) detached() settingsModel {
 	if e := s.editing; e != nil {
-		if e.deferred && (!e.fresh || e.buf != "") {
+		// Leaving closes the editor exactly like Enter: a deferred editor
+		// commits its buffer, an untouched secret editor restores the value
+		// beginEdit cleared, a typed one keeps what was typed.
+		switch {
+		case e.deferred:
 			_ = e.f.store(s.draft, e.ix, e.buf)
+		case e.fresh:
+			_ = e.f.store(s.draft, e.ix, e.before)
 		}
 		s.editing = nil
 	}

@@ -157,6 +157,45 @@ func TestFKeysLeaveSettings(t *testing.T) {
 	if s := h.app().settings; s.confirming != confirmNone || s.editing != nil || s.capture != nil {
 		t.Fatal("the save prompt or an editor survived leaving Settings")
 	}
+	// An untouched secret editor closes like Enter: the stored value stays
+	// and the draft does not turn dirty. A typed one keeps the new value.
+	secretCfg := config.Default()
+	secretCfg.Exists = true
+	secretCfg.SABnzbdAPIKey = "abcdef123456"
+	d := pressApp(t, NewApp(secretCfg, true).WithServices(context.Background(), Services{}), "f5")
+	d.settings.section = secDownloaders
+	found := false
+	for i, r := range d.settings.rows() {
+		if r.f != nil && r.f.kind == fieldSecret && r.f.value(d.settings.draft, i) == "abcdef123456" {
+			d.settings.field, found = i, true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("the Downloaders section has no secret row holding the API key")
+	}
+	d = pressApp(t, d, "enter")
+	if e := d.settings.editing; e == nil || !e.fresh {
+		t.Fatal("enter did not open a fresh secret editor")
+	}
+	d = pressApp(t, d, "f2")
+	if d.settings.editing != nil {
+		t.Fatal("f2 left the secret editor open")
+	}
+	if d.settings.draft.SABnzbdAPIKey != "abcdef123456" {
+		t.Fatal("f2 with an untouched secret editor erased the stored secret")
+	}
+	if d.settings.dirty() {
+		t.Fatal("closing an untouched secret editor marked Settings dirty")
+	}
+	d = pressApp(t, d, "f5", "enter", "z")
+	if d.settings.draft.SABnzbdAPIKey != "z" {
+		t.Fatal("typing into the secret editor did not reach the draft")
+	}
+	d = pressApp(t, d, "f2")
+	if d.settings.draft.SABnzbdAPIKey != "z" || !d.settings.dirty() {
+		t.Fatal("f2 discarded the typed secret")
+	}
 }
 
 // The stale message guard: after a save and rebuild, results from a search
