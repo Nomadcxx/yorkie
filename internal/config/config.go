@@ -34,6 +34,19 @@ type Config struct {
 	Keys                                                             Keys
 	Path, DatabasePath, CoverCache                                   string
 	Exists                                                           bool
+	// EnvOverrides records every field the process environment overrides,
+	// keyed by the dotted config.toml key, with the value the file itself
+	// held. Save writes the file value back, so environment values (often
+	// secrets) never reach config.toml, and the Settings screen keeps the
+	// rows read-only.
+	EnvOverrides map[string]EnvOverride
+}
+
+// EnvOverride names the environment variable that overrides a configuration
+// field and the value the file held for it.
+type EnvOverride struct {
+	Var       string
+	FileValue string
 }
 
 // keys are the environment variables that still override the file, for Docker
@@ -232,28 +245,18 @@ func merge(cfg *Config, f *fileConfig) {
 }
 
 // applyEnv lets today's variable names still override the file for the fixed
-// services. An indexer variable only touches an indexer of that name.
+// services. An indexer variable only touches an indexer of that name. Every
+// override is recorded with the value the file held, so Save can write that
+// value back.
 func applyEnv(cfg *Config) {
-	env := []struct {
-		name string
-		dst  *string
-	}{
-		{"ABOOKLINK_URL", &cfg.AbookURL}, {"ABOOKLINK_USERNAME", &cfg.AbookUsername}, {"ABOOKLINK_PASSWORD", &cfg.AbookPassword},
-		{"AUDIOBOOKBAY_URL", &cfg.BayURL}, {"AUDIOBOOKBAY_USERNAME", &cfg.BayUsername}, {"AUDIOBOOKBAY_PASSWORD", &cfg.BayPassword},
-		{"QBITTORRENT_URL", &cfg.QBittorrentURL}, {"QBITTORRENT_USERNAME", &cfg.QBittorrentUsername},
-		{"QBITTORRENT_PASSWORD", &cfg.QBittorrentPassword}, {"QBITTORRENT_CATEGORY", &cfg.QBittorrentCategory},
-		{"QBITTORRENT_PATH_ROOT", &cfg.QBittorrentPathRoot},
-		{"SABNZBD_URL", &cfg.SABnzbdURL}, {"SABNZBD_API_KEY", &cfg.SABnzbdAPIKey}, {"SABNZBD_USERNAME", &cfg.SABnzbdUsername},
-		{"SABNZBD_PASSWORD", &cfg.SABnzbdPassword}, {"SABNZBD_CATEGORY", &cfg.SABnzbdCategory}, {"SABNZBD_PATH_ROOT", &cfg.SABnzbdPathRoot},
-		{"AUDIOBOOKSHELF_URL", &cfg.AudiobookshelfURL}, {"AUDIOBOOKSHELF_API_KEY", &cfg.AudiobookshelfAPIKey},
-		{"AUDIOBOOKSHELF_LIBRARY_ID", &cfg.AudiobookshelfLibraryID}, {"AUDIOBOOKSHELF_PATH_ROOT", &cfg.AudiobookshelfPathRoot},
-	}
-	for _, e := range env {
+	for _, e := range envFields(cfg) {
 		if value, ok := os.LookupEnv(e.name); ok {
+			cfg.record(e.key, e.name, *e.dst)
 			*e.dst = value
 		}
 	}
 	if value, ok := os.LookupEnv("YORKIE_COVER_PROTOCOL"); ok {
+		cfg.record("display.covers", "YORKIE_COVER_PROTOCOL", string(cfg.CoverProtocol))
 		cfg.CoverProtocol = CoverProtocol(value)
 	}
 	for _, preset := range indexerEnv {
@@ -262,13 +265,104 @@ func applyEnv(cfg *Config) {
 				continue
 			}
 			if value, ok := os.LookupEnv(preset.urlKey); ok {
+				cfg.record("indexers."+preset.name+".url", preset.urlKey, cfg.Indexers[i].URL)
 				cfg.Indexers[i].URL = value
 			}
 			if value, ok := os.LookupEnv(preset.keyKey); ok {
+				cfg.record("indexers."+preset.name+".api_key", preset.keyKey, cfg.Indexers[i].APIKey)
 				cfg.Indexers[i].APIKey = value
 			}
 		}
 	}
+}
+
+// envFields maps every environment variable that overrides a fixed service
+// field to the field itself and the dotted config.toml key it edits.
+func envFields(cfg *Config) []struct {
+	name string
+	key  string
+	dst  *string
+} {
+	return []struct {
+		name string
+		key  string
+		dst  *string
+	}{
+		{"ABOOKLINK_URL", "sources.abooklink.url", &cfg.AbookURL},
+		{"ABOOKLINK_USERNAME", "sources.abooklink.username", &cfg.AbookUsername},
+		{"ABOOKLINK_PASSWORD", "sources.abooklink.password", &cfg.AbookPassword},
+		{"AUDIOBOOKBAY_URL", "sources.audiobookbay.url", &cfg.BayURL},
+		{"AUDIOBOOKBAY_USERNAME", "sources.audiobookbay.username", &cfg.BayUsername},
+		{"AUDIOBOOKBAY_PASSWORD", "sources.audiobookbay.password", &cfg.BayPassword},
+		{"QBITTORRENT_URL", "downloaders.qbittorrent.url", &cfg.QBittorrentURL},
+		{"QBITTORRENT_USERNAME", "downloaders.qbittorrent.username", &cfg.QBittorrentUsername},
+		{"QBITTORRENT_PASSWORD", "downloaders.qbittorrent.password", &cfg.QBittorrentPassword},
+		{"QBITTORRENT_CATEGORY", "downloaders.qbittorrent.category", &cfg.QBittorrentCategory},
+		{"QBITTORRENT_PATH_ROOT", "downloaders.qbittorrent.path_root", &cfg.QBittorrentPathRoot},
+		{"SABNZBD_URL", "downloaders.sabnzbd.url", &cfg.SABnzbdURL},
+		{"SABNZBD_API_KEY", "downloaders.sabnzbd.api_key", &cfg.SABnzbdAPIKey},
+		{"SABNZBD_USERNAME", "downloaders.sabnzbd.username", &cfg.SABnzbdUsername},
+		{"SABNZBD_PASSWORD", "downloaders.sabnzbd.password", &cfg.SABnzbdPassword},
+		{"SABNZBD_CATEGORY", "downloaders.sabnzbd.category", &cfg.SABnzbdCategory},
+		{"SABNZBD_PATH_ROOT", "downloaders.sabnzbd.path_root", &cfg.SABnzbdPathRoot},
+		{"AUDIOBOOKSHELF_URL", "library.audiobookshelf.url", &cfg.AudiobookshelfURL},
+		{"AUDIOBOOKSHELF_API_KEY", "library.audiobookshelf.api_key", &cfg.AudiobookshelfAPIKey},
+		{"AUDIOBOOKSHELF_LIBRARY_ID", "library.audiobookshelf.library_id", &cfg.AudiobookshelfLibraryID},
+		{"AUDIOBOOKSHELF_PATH_ROOT", "library.audiobookshelf.path_root", &cfg.AudiobookshelfPathRoot},
+	}
+}
+
+// envKeyOf gives the dotted config.toml key every environment variable Yorkie
+// reads overrides. It serves the .env reader, where the "file value" of an
+// override is the variable the file itself held.
+var envKeyOf = func() map[string]string {
+	m := map[string]string{"YORKIE_COVER_PROTOCOL": "display.covers"}
+	for _, f := range envFields(&Config{}) {
+		m[f.name] = f.key
+	}
+	for _, preset := range indexerEnv {
+		m[preset.urlKey] = "indexers." + preset.name + ".url"
+		m[preset.keyKey] = "indexers." + preset.name + ".api_key"
+	}
+	return m
+}()
+
+// record marks the dotted key as overridden by the environment variable name,
+// keeping the value the field held before the override.
+func (c *Config) record(key, name, fileValue string) {
+	if c.EnvOverrides == nil {
+		c.EnvOverrides = make(map[string]EnvOverride)
+	}
+	c.EnvOverrides[key] = EnvOverride{Var: name, FileValue: fileValue}
+}
+
+// forFile returns c as the file must hold it: every field the process
+// environment overrides is wound back to the value the file itself had, so a
+// save never writes an environment value into config.toml. Without overrides
+// it returns c unchanged.
+func (c *Config) forFile() *Config {
+	if len(c.EnvOverrides) == 0 {
+		return c
+	}
+	out := *c
+	out.Indexers = slices.Clone(c.Indexers)
+	for _, f := range envFields(&out) {
+		if o, ok := c.EnvOverrides[f.key]; ok {
+			*f.dst = o.FileValue
+		}
+	}
+	if o, ok := c.EnvOverrides["display.covers"]; ok {
+		out.CoverProtocol = CoverProtocol(o.FileValue)
+	}
+	for i := range out.Indexers {
+		if o, ok := c.EnvOverrides["indexers."+out.Indexers[i].Name+".url"]; ok {
+			out.Indexers[i].URL = o.FileValue
+		}
+		if o, ok := c.EnvOverrides["indexers."+out.Indexers[i].Name+".api_key"]; ok {
+			out.Indexers[i].APIKey = o.FileValue
+		}
+	}
+	return &out
 }
 
 // normalise fills in the values an empty field defaults to.

@@ -53,6 +53,10 @@ type settingsField struct {
 	// locked reports a field that stopped being editable, such as the name
 	// of an indexer that exists in the saved file.
 	locked func(c, saved *config.Config, ix int) bool
+	// envKey names the dotted config.toml key this row edits, so a process
+	// environment override of that key can hold the row read-only. Nil for
+	// rows the environment never overrides.
+	envKey func(c *config.Config, ix int) string
 }
 
 // plainField wires a section field to its config accessor.
@@ -69,24 +73,57 @@ func indexerField(kind int, label string, get func(config.Indexer) string, set f
 		store: func(c *config.Config, ix int, v string) error { set(&c.Indexers[ix], v); return nil }}
 }
 
+// envField is a plainField whose row an environment variable can lock; key
+// is the dotted config.toml key the row edits.
+func envField(kind int, label, target, key string, get func(*config.Config) string, set func(*config.Config, string)) settingsField {
+	f := plainField(kind, label, target, get, set)
+	f.envKey = func(*config.Config, int) string { return key }
+	return f
+}
+
+// envIndexerField is an indexerField whose row an environment variable can
+// lock; field is the indexer key the row edits, "url" or "api_key".
+func envIndexerField(kind int, label, field string, get func(config.Indexer) string, set func(*config.Indexer, string)) settingsField {
+	f := indexerField(kind, label, get, set)
+	f.envKey = func(c *config.Config, ix int) string {
+		if ix < 0 || ix >= len(c.Indexers) {
+			return ""
+		}
+		return "indexers." + c.Indexers[ix].Name + "." + field
+	}
+	return f
+}
+
+// envLocked reports the environment override that holds a row read-only.
+// Such a row never opens an editor and never shows a value: what it displays
+// comes from the process environment, and only the variable's name is safe
+// to render.
+func (s settingsModel) envLocked(r settingsRow) (config.EnvOverride, bool) {
+	if r.f == nil || r.f.envKey == nil {
+		return config.EnvOverride{}, false
+	}
+	o, ok := s.draft.EnvOverrides[r.f.envKey(s.draft, r.ix)]
+	return o, ok
+}
+
 // sourcesFields edits the two source services.
 var sourcesFields = []settingsField{
-	plainField(fieldText, "abook.link URL", "abooklink",
+	envField(fieldText, "abook.link URL", "abooklink", "sources.abooklink.url",
 		func(c *config.Config) string { return c.AbookURL },
 		func(c *config.Config, v string) { c.AbookURL = v }),
-	plainField(fieldText, "Username", "abooklink",
+	envField(fieldText, "Username", "abooklink", "sources.abooklink.username",
 		func(c *config.Config) string { return c.AbookUsername },
 		func(c *config.Config, v string) { c.AbookUsername = v }),
-	plainField(fieldSecret, "Password", "abooklink",
+	envField(fieldSecret, "Password", "abooklink", "sources.abooklink.password",
 		func(c *config.Config) string { return c.AbookPassword },
 		func(c *config.Config, v string) { c.AbookPassword = v }),
-	plainField(fieldText, "AudioBookBay URL", "audiobookbay",
+	envField(fieldText, "AudioBookBay URL", "audiobookbay", "sources.audiobookbay.url",
 		func(c *config.Config) string { return c.BayURL },
 		func(c *config.Config, v string) { c.BayURL = v }),
-	plainField(fieldText, "Username", "audiobookbay",
+	envField(fieldText, "Username", "audiobookbay", "sources.audiobookbay.username",
 		func(c *config.Config) string { return c.BayUsername },
 		func(c *config.Config, v string) { c.BayUsername = v }),
-	plainField(fieldSecret, "Password", "audiobookbay",
+	envField(fieldSecret, "Password", "audiobookbay", "sources.audiobookbay.password",
 		func(c *config.Config) string { return c.BayPassword },
 		func(c *config.Config, v string) { c.BayPassword = v }),
 }
@@ -97,10 +134,10 @@ var indexerFields = []settingsField{
 	indexerField(fieldText, "Label",
 		func(ix config.Indexer) string { return ix.Label },
 		func(ix *config.Indexer, v string) { ix.Label = v }),
-	indexerField(fieldText, "URL",
+	envIndexerField(fieldText, "URL", "url",
 		func(ix config.Indexer) string { return ix.URL },
 		func(ix *config.Indexer, v string) { ix.URL = v }),
-	indexerField(fieldSecret, "API key",
+	envIndexerField(fieldSecret, "API key", "api_key",
 		func(ix config.Indexer) string { return ix.APIKey },
 		func(ix *config.Indexer, v string) { ix.APIKey = v }),
 	categoriesField(),
@@ -160,53 +197,53 @@ func checkColour(v string) error {
 
 // downloaderFields edits the two download clients.
 var downloaderFields = []settingsField{
-	plainField(fieldText, "qBittorrent URL", "qbittorrent",
+	envField(fieldText, "qBittorrent URL", "qbittorrent", "downloaders.qbittorrent.url",
 		func(c *config.Config) string { return c.QBittorrentURL },
 		func(c *config.Config, v string) { c.QBittorrentURL = v }),
-	plainField(fieldText, "Username", "qbittorrent",
+	envField(fieldText, "Username", "qbittorrent", "downloaders.qbittorrent.username",
 		func(c *config.Config) string { return c.QBittorrentUsername },
 		func(c *config.Config, v string) { c.QBittorrentUsername = v }),
-	plainField(fieldSecret, "Password", "qbittorrent",
+	envField(fieldSecret, "Password", "qbittorrent", "downloaders.qbittorrent.password",
 		func(c *config.Config) string { return c.QBittorrentPassword },
 		func(c *config.Config, v string) { c.QBittorrentPassword = v }),
-	plainField(fieldText, "Category", "qbittorrent",
+	envField(fieldText, "Category", "qbittorrent", "downloaders.qbittorrent.category",
 		func(c *config.Config) string { return c.QBittorrentCategory },
 		func(c *config.Config, v string) { c.QBittorrentCategory = v }),
-	plainField(fieldText, "Path root", "qbittorrent",
+	envField(fieldText, "Path root", "qbittorrent", "downloaders.qbittorrent.path_root",
 		func(c *config.Config) string { return c.QBittorrentPathRoot },
 		func(c *config.Config, v string) { c.QBittorrentPathRoot = v }),
-	plainField(fieldText, "SABnzbd URL", "sabnzbd",
+	envField(fieldText, "SABnzbd URL", "sabnzbd", "downloaders.sabnzbd.url",
 		func(c *config.Config) string { return c.SABnzbdURL },
 		func(c *config.Config, v string) { c.SABnzbdURL = v }),
-	plainField(fieldSecret, "API key", "sabnzbd",
+	envField(fieldSecret, "API key", "sabnzbd", "downloaders.sabnzbd.api_key",
 		func(c *config.Config) string { return c.SABnzbdAPIKey },
 		func(c *config.Config, v string) { c.SABnzbdAPIKey = v }),
-	plainField(fieldText, "Username", "sabnzbd",
+	envField(fieldText, "Username", "sabnzbd", "downloaders.sabnzbd.username",
 		func(c *config.Config) string { return c.SABnzbdUsername },
 		func(c *config.Config, v string) { c.SABnzbdUsername = v }),
-	plainField(fieldSecret, "Password", "sabnzbd",
+	envField(fieldSecret, "Password", "sabnzbd", "downloaders.sabnzbd.password",
 		func(c *config.Config) string { return c.SABnzbdPassword },
 		func(c *config.Config, v string) { c.SABnzbdPassword = v }),
-	plainField(fieldText, "Category", "sabnzbd",
+	envField(fieldText, "Category", "sabnzbd", "downloaders.sabnzbd.category",
 		func(c *config.Config) string { return c.SABnzbdCategory },
 		func(c *config.Config, v string) { c.SABnzbdCategory = v }),
-	plainField(fieldText, "Path root", "sabnzbd",
+	envField(fieldText, "Path root", "sabnzbd", "downloaders.sabnzbd.path_root",
 		func(c *config.Config) string { return c.SABnzbdPathRoot },
 		func(c *config.Config, v string) { c.SABnzbdPathRoot = v }),
 }
 
 // libraryFields edit the Audiobookshelf server.
 var libraryFields = []settingsField{
-	plainField(fieldText, "Audiobookshelf URL", "audiobookshelf",
+	envField(fieldText, "Audiobookshelf URL", "audiobookshelf", "library.audiobookshelf.url",
 		func(c *config.Config) string { return c.AudiobookshelfURL },
 		func(c *config.Config, v string) { c.AudiobookshelfURL = v }),
-	plainField(fieldSecret, "API key", "audiobookshelf",
+	envField(fieldSecret, "API key", "audiobookshelf", "library.audiobookshelf.api_key",
 		func(c *config.Config) string { return c.AudiobookshelfAPIKey },
 		func(c *config.Config, v string) { c.AudiobookshelfAPIKey = v }),
-	plainField(fieldText, "Library ID", "audiobookshelf",
+	envField(fieldText, "Library ID", "audiobookshelf", "library.audiobookshelf.library_id",
 		func(c *config.Config) string { return c.AudiobookshelfLibraryID },
 		func(c *config.Config, v string) { c.AudiobookshelfLibraryID = v }),
-	plainField(fieldText, "Path root", "audiobookshelf",
+	envField(fieldText, "Path root", "audiobookshelf", "library.audiobookshelf.path_root",
 		func(c *config.Config) string { return c.AudiobookshelfPathRoot },
 		func(c *config.Config, v string) { c.AudiobookshelfPathRoot = v }),
 }
@@ -214,7 +251,8 @@ var libraryFields = []settingsField{
 // displayFields hold the cover protocol choice.
 var displayFields = []settingsField{{
 	label: "Covers", kind: fieldChoice, opts: []string{"auto", "kitty", "none"},
-	value: func(c *config.Config, _ int) string { return string(c.CoverProtocol) },
+	envKey: func(*config.Config, int) string { return "display.covers" },
+	value:  func(c *config.Config, _ int) string { return string(c.CoverProtocol) },
 	store: func(c *config.Config, _ int, v string) error {
 		switch config.CoverProtocol(v) {
 		case config.CoverAuto:
@@ -349,6 +387,7 @@ func copySettings(c *config.Config) *config.Config {
 		out.Indexers[i] = ix
 	}
 	out.Theme.Sources = maps.Clone(c.Theme.Sources)
+	out.EnvOverrides = maps.Clone(c.EnvOverrides)
 	return &out
 }
 

@@ -31,10 +31,12 @@ var saveTemplate = template.Must(template.New("config.toml").Funcs(template.Func
 }).Parse(templateTOML))
 
 // Save writes c to c.Path in the commented schema, creating the directory at
-// mode 700. The render is staged in a temporary file and renamed over the
-// target, so a failure leaves the current file untouched; the file it
-// replaces survives as <path>.bak, the one fileError promises. An empty Path
-// uses DefaultPath, as Load does. Errors name the path, never a value.
+// mode 700. Fields the process environment overrides are written with the
+// value the file itself held, so an environment value is never stored. The
+// render is staged in a temporary file and renamed over the target, so a
+// failure leaves the current file untouched; the file it replaces survives as
+// <path>.bak, the one fileError promises. An empty Path uses DefaultPath, as
+// Load does. Errors name the path, never a value.
 func Save(c *Config) error {
 	p := c.Path
 	if p == "" {
@@ -50,11 +52,15 @@ func Save(c *Config) error {
 		return fmt.Errorf("%s: not a TOML file: yorkie only writes config files named *.toml", p)
 	}
 	c.normalise()
-	if err := c.Validate(); err != nil {
+	// Fields the process environment overrides go to the file with the
+	// value the file itself held: an environment secret is for the running
+	// session only and must never be written into config.toml.
+	file := c.forFile()
+	if err := file.Validate(); err != nil {
 		return fmt.Errorf("%s: %w", p, err)
 	}
 	var out strings.Builder
-	if err := saveTemplate.Execute(&out, c); err != nil {
+	if err := saveTemplate.Execute(&out, file); err != nil {
 		return fmt.Errorf("%s: render configuration: %w", p, err)
 	}
 	dir := filepath.Dir(p)

@@ -415,7 +415,9 @@ func (s settingsModel) navKey(msg tea.KeyPressMsg, key string, svc Services) (se
 		return s.save(svc)
 	case "ctrl+u":
 		if cur.f != nil && cur.f.kind == fieldSecret {
-			_ = cur.f.store(s.draft, cur.ix, "")
+			if _, ok := s.envLocked(cur); !ok {
+				_ = cur.f.store(s.draft, cur.ix, "")
+			}
 		}
 	case "esc":
 		if s.section == secIndexers && s.open >= 0 {
@@ -432,8 +434,12 @@ func (s settingsModel) navKey(msg tea.KeyPressMsg, key string, svc Services) (se
 	return s, nil
 }
 
-// cycleChoice moves a choice field one option over, wrapping.
+// cycleChoice moves a choice field one option over, wrapping. A choice the
+// process environment overrides stays put.
 func (s *settingsModel) cycleChoice(r settingsRow, forward bool) {
+	if _, ok := s.envLocked(r); ok {
+		return
+	}
 	opts := r.f.opts
 	at := max(slices.Index(opts, r.f.value(s.draft, r.ix)), 0)
 	step := 1
@@ -448,10 +454,14 @@ func (s *settingsModel) cycleChoice(r settingsRow, forward bool) {
 
 // beginEdit opens the editor for a field row, seeding it with the pressed
 // character. Secret editors always start from nothing, so stored values
-// never reach the screen and typing builds the new value.
+// never reach the screen and typing builds the new value. A row the process
+// environment overrides never opens: its value is not the file's to change.
 func (s *settingsModel) beginEdit(r settingsRow, ch string) {
 	f := r.f
 	if f.locked != nil && f.locked(s.draft, s.saved, r.ix) {
+		return
+	}
+	if _, ok := s.envLocked(r); ok {
 		return
 	}
 	e := &settingsEdit{f: f, ix: r.ix, deferred: f.deferred}

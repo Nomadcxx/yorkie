@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"regexp"
@@ -39,7 +40,10 @@ func readEnvFile(p string, withEnvironment bool) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
+	var fileValues map[string]string
 	if withEnvironment {
+		fileValues = values
+		values = maps.Clone(values)
 		for _, key := range keys {
 			if value, ok := os.LookupEnv(key); ok {
 				values[key] = value
@@ -50,10 +54,24 @@ func readEnvFile(p string, withEnvironment bool) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
+	if withEnvironment {
+		recordEnvOverrides(cfg, fileValues)
+	}
 	if err := derivedPaths(cfg, p, true); err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// recordEnvOverrides marks every variable the process environment sets as an
+// override of cfg, remembering the value the .env file held for it, so a
+// later save writes the file's own values.
+func recordEnvOverrides(cfg *Config, fileValues map[string]string) {
+	for _, name := range keys {
+		if _, ok := os.LookupEnv(name); ok {
+			cfg.record(envKeyOf[name], name, fileValues[name])
+		}
+	}
 }
 
 // Migrate reads the .env file at envPath, writes it as config.toml at

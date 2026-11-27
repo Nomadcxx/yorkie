@@ -289,6 +289,9 @@ func (s settingsModel) rowValue(r settingsRow, valueW int, st style) string {
 		}
 		return st.accent(clipTail(v+"█", valueW))
 	}
+	if o, ok := s.envLocked(r); ok {
+		return st.dim("from $" + o.Var)
+	}
 	switch f.kind {
 	case fieldSecret:
 		if v == "" {

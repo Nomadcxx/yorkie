@@ -152,6 +152,7 @@ func copyConfig(c *config.Config) *config.Config {
 		out.Indexers[i] = ix
 	}
 	out.Theme.Sources = maps.Clone(c.Theme.Sources)
+	out.EnvOverrides = maps.Clone(c.EnvOverrides)
 	return &out
 }
 
