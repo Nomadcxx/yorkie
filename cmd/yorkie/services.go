@@ -94,14 +94,26 @@ func pickColour(used map[[3]uint8]bool, n int) config.Colour {
 	return colourRotation[n%len(colourRotation)]
 }
 
-// services builds the shared services for the TUI and CLI. The caller closes DB.
+// services opens the database and builds the shared services for the TUI and
+// CLI. The caller closes DB.
 func services(ctx context.Context, cfg *config.Config) (cli.Services, error) {
-	svc := cli.Services{Config: cfg.Redacted(), Controls: map[string]queue.Controller{}}
 	db, err := store.Open(ctx, cfg.DatabasePath)
 	if err != nil {
-		return svc, err
+		return cli.Services{}, err
 	}
-	svc.DB = db
+	svc, err := build(ctx, cfg, db)
+	if err != nil {
+		db.Close()
+		return cli.Services{}, err
+	}
+	return svc, nil
+}
+
+// build wires the runtime against an already-open database, so the settings
+// screen can rebuild everything after a save without opening a second
+// connection to the same file. The database stays owned by the caller.
+func build(ctx context.Context, cfg *config.Config, db *store.DB) (cli.Services, error) {
+	svc := cli.Services{Config: cfg.Redacted(), DB: db, Controls: map[string]queue.Controller{}}
 
 	var sources []source
 	if cfg.BayURL != "" {

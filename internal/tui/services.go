@@ -56,6 +56,18 @@ type Services struct {
 	Kitty bool
 	// Open shows a URL in an external viewer.
 	Open func(string) error
+	// Probe runs one service's connectivity check and returns its error
+	// unchanged, so the settings screen can read the category list an
+	// indexer reports. Targets: "abooklink", "audiobookbay", "qbittorrent",
+	// "sabnzbd", "audiobookshelf", "indexer:<name>".
+	Probe func(ctx context.Context, cfg *config.Config, target string) error
+	// Save writes an edited config to disk. When the configuration was
+	// discovered in a .env file, it goes to the default config.toml
+	// location instead: yorkie never rewrites an environment file.
+	Save func(*config.Config) error
+	// Rebuild re-creates the runtime from an edited config, reusing the
+	// open database, and returns services wired with the same seams.
+	Rebuild func(ctx context.Context, cfg *config.Config) (Services, error)
 }
 
 // opener names the desktop command that shows a URL on the given OS.

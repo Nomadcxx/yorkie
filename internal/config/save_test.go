@@ -201,3 +201,43 @@ func TestSaveRefusesInvalid(t *testing.T) {
 		t.Error("the refused save created the directory")
 	}
 }
+
+// Yorkie renders TOML, so it must never overwrite a file that is not one.
+// A config discovered through --env-file is a shell environment: writing
+// rendered TOML over it would destroy the variables it holds.
+func TestSaveRefusesNonTOML(t *testing.T) {
+	dir := t.TempDir()
+	testEnv(t, dir)
+
+	env := filepath.Join(dir, ".env")
+	before := "SABNZBD_API_KEY=env-secret\nQBITTORRENT_URL=http://localhost:8085\n"
+	if err := os.WriteFile(env, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	c := testConfig(dir)
+	c.Path = env
+	err := Save(c)
+	if err == nil {
+		t.Fatal("Save overwrote a .env file")
+	}
+	if !strings.Contains(err.Error(), env) || !strings.Contains(err.Error(), ".toml") {
+		t.Errorf("error = %v, want it to name the path and TOML", err)
+	}
+	if strings.Contains(err.Error(), "env-secret") {
+		t.Error("the refusal exposed a value from the file")
+	}
+	after, err := os.ReadFile(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != before {
+		t.Errorf("the .env changed:\n%s", after)
+	}
+
+	c = testConfig(dir)
+	c.Path = filepath.Join(dir, "settings")
+	if err := Save(c); err == nil {
+		t.Error("Save wrote to a path with no extension")
+	}
+}

@@ -43,6 +43,12 @@ func Save(c *Config) error {
 			return err
 		}
 	}
+	// The render is TOML. A config discovered through --env-file names a
+	// shell environment, and overwriting it would destroy the variables it
+	// holds, so only *.toml targets are accepted.
+	if !strings.HasSuffix(filepath.Base(p), ".toml") {
+		return fmt.Errorf("%s: not a TOML file: yorkie only writes config files named *.toml", p)
+	}
 	c.normalise()
 	if err := c.Validate(); err != nil {
 		return fmt.Errorf("%s: %w", p, err)

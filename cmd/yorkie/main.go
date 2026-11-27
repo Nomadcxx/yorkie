@@ -91,13 +91,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 	noColor := os.Getenv("NO_COLOR") != ""
 	// Placeholders carry the image id in their colour, so NO_COLOR disables covers.
 	kitty := !noColor && cover.Detect(cfg.CoverProtocol, os.Getenv)
-	app := tui.NewApp(cfg, noColor).WithServices(ctx, tui.Services{
+	tuiSvc := tui.Services{
 		Catalog: svc.Catalog, Dispatcher: svc.Dispatcher, Queue: svc.Queue, Controls: svc.Controls,
 		Covers:  cover.NewCache(cfg.CoverCache),
 		Kitty:   kitty,
 		Open:    tui.OpenURL,
 		Sources: sourceInfos(cfg),
-	})
+		Probe:   probe,
+		Save:    saveSettings(*envPath != ""),
+	}
+	tuiSvc.Rebuild = rebuildOn(svc.DB, tuiSvc)
+	app := tui.NewApp(cfg, noColor).WithServices(ctx, tuiSvc)
 	_, err = tea.NewProgram(app, tea.WithContext(ctx)).Run()
 	if kitty {
 		// Free the cover on every exit path, signals included.
