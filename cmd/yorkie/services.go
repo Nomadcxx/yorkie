@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 
+	terminal "github.com/charmbracelet/x/ansi"
+
 	"github.com/Nomadcxx/yorkie/internal/audiobookshelf"
 	"github.com/Nomadcxx/yorkie/internal/bookinfo"
 	"github.com/Nomadcxx/yorkie/internal/catalog"
@@ -17,6 +19,7 @@ import (
 	"github.com/Nomadcxx/yorkie/internal/source/audiobookbay"
 	"github.com/Nomadcxx/yorkie/internal/source/newznab"
 	"github.com/Nomadcxx/yorkie/internal/store"
+	"github.com/Nomadcxx/yorkie/internal/tui"
 )
 
 // source is what every provider offers: discovery plus artifact resolution.
@@ -25,14 +28,110 @@ type source interface {
 	downloader.Resolver
 }
 
-// services builds the shared services for the TUI and CLI. The caller closes DB.
+// indexerChecker is what a Newznab provider offers on top: a health check
+// that reads its category list instead of searching.
+type indexerChecker interface {
+	Check(context.Context) error
+}
+
+// sourceShort is the built-in list tag for a known indexer.
+var sourceShort = map[string]string{"althub": "altHUB", "nzbgeek": "geek", "dognzb": "dog"}
+
+// colourRotation cycles the colours given to indexers that have none.
+var colourRotation = []config.Colour{"185", "211", "149", "117", "209", "150", "183", "223"}
+
+// sourceInfos describes every configured source for the TUI. Built-in
+// sources take their theme.sources colour or a built-in default; indexers
+// take their own colour, then theme.sources, then palette colours no other
+// source uses.
+func sourceInfos(cfg *config.Config) []tui.SourceInfo {
+	used := map[[3]uint8]bool{}
+	mark := func(c config.Colour) {
+		if rgb, err := c.RGB(); err == nil {
+			used[rgb] = true
+		}
+	}
+	theme := func(name string, fallback config.Colour) config.Colour {
+		if c, ok := cfg.Theme.Sources[name]; ok && c != "" {
+			return c
+		}
+		return fallback
+	}
+	var infos []tui.SourceInfo
+	if cfg.BayURL != "" {
+		c := theme("audiobookbay", "215")
+		infos = append(infos, tui.SourceInfo{Name: "audiobookbay", Label: "AudioBookBay", Short: "ABB", Colour: c})
+		mark(c)
+	}
+	if cfg.AbookURL != "" {
+		c := theme("abooklink", "111")
+		infos = append(infos, tui.SourceInfo{Name: "abooklink", Label: "abook.link", Short: "abook", Colour: c})
+		mark(c)
+	}
+	for _, ix := range cfg.Indexers {
+		if ix.URL == "" {
+			continue
+		}
+		if ix.Colour != "" {
+			mark(ix.Colour)
+			continue
+		}
+		mark(theme(ix.Name, ""))
+	}
+	for i, ix := range cfg.Indexers {
+		if ix.URL == "" {
+			continue
+		}
+		src := tui.SourceInfo{Name: ix.Name, Label: ix.Label, Short: sourceShort[ix.Name]}
+		if src.Short == "" && src.Label != "" {
+			src.Short = terminal.Truncate(src.Label, 6, "")
+		}
+		if ix.Colour != "" {
+			src.Colour = ix.Colour
+		} else if c, ok := cfg.Theme.Sources[ix.Name]; ok && c != "" {
+			src.Colour = c
+		} else {
+			src.Colour = pickColour(used, i)
+			mark(src.Colour)
+		}
+		infos = append(infos, src)
+	}
+	return infos
+}
+
+// pickColour takes the colour at the indexer's position in the palette,
+// moving on while that colour belongs to another source.
+func pickColour(used map[[3]uint8]bool, n int) config.Colour {
+	for step := range colourRotation {
+		c := colourRotation[(n+step)%len(colourRotation)]
+		rgb, err := c.RGB()
+		if err != nil || !used[rgb] {
+			return c
+		}
+	}
+	return colourRotation[n%len(colourRotation)]
+}
+
+// services opens the database and builds the shared services for the TUI and
+// CLI. The caller closes DB.
 func services(ctx context.Context, cfg *config.Config) (cli.Services, error) {
-	svc := cli.Services{Config: cfg.Redacted(), Controls: map[string]queue.Controller{}}
 	db, err := store.Open(ctx, cfg.DatabasePath)
 	if err != nil {
-		return svc, err
+		return cli.Services{}, err
 	}
-	svc.DB = db
+	svc, err := build(ctx, cfg, db)
+	if err != nil {
+		db.Close()
+		return cli.Services{}, err
+	}
+	return svc, nil
+}
+
+// build wires the runtime against an already-open database, so the settings
+// screen can rebuild everything after a save without opening a second
+// connection to the same file. The database stays owned by the caller.
+func build(ctx context.Context, cfg *config.Config, db *store.DB) (cli.Services, error) {
+	svc := cli.Services{Config: cfg.Redacted(), DB: db, Controls: map[string]queue.Controller{}}
 
 	var sources []source
 	if cfg.BayURL != "" {
@@ -53,13 +152,11 @@ func services(ctx context.Context, cfg *config.Config) (cli.Services, error) {
 		}
 		sources = append(sources, abook)
 	}
-	for _, indexer := range []struct{ name, url, key string }{
-		{"althub", cfg.AltHUBURL, cfg.AltHUBAPIKey}, {"nzbgeek", cfg.NZBgeekURL, cfg.NZBgeekAPIKey}, {"dognzb", cfg.DOGnzbURL, cfg.DOGnzbAPIKey},
-	} {
-		if indexer.url == "" {
+	for _, ix := range cfg.Indexers {
+		if ix.URL == "" {
 			continue
 		}
-		provider, err := newznab.New(indexer.name, indexer.url, indexer.key)
+		provider, err := newznab.New(ix.Name, ix.URL, ix.APIKey, ix.Categories)
 		if err != nil {
 			return svc, err
 		}
@@ -69,10 +166,14 @@ func services(ctx context.Context, cfg *config.Config) (cli.Services, error) {
 	resolvers := make([]downloader.Resolver, len(sources))
 	for i, s := range sources {
 		discovery[i], resolvers[i] = s, s
-		svc.Checks = append(svc.Checks, cli.Check{Name: s.Name(), Run: func(ctx context.Context) error {
+		check := func(ctx context.Context) error {
 			_, err := s.Search(ctx, "history")
 			return err
-		}})
+		}
+		if checker, ok := s.(indexerChecker); ok {
+			check = checker.Check
+		}
+		svc.Checks = append(svc.Checks, cli.Check{Name: s.Name(), Run: check})
 	}
 	svc.Catalog = catalog.NewService(db, discovery...)
 	lookup, err := bookinfo.New(bookinfo.AudibleURL, bookinfo.GoogleBooksURL, bookinfo.OpenLibraryURL)

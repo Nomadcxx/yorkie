@@ -8,7 +8,48 @@ import (
 	"time"
 
 	"github.com/Nomadcxx/yorkie/internal/catalog"
+	"github.com/Nomadcxx/yorkie/internal/config"
 )
+
+// Task 8: the keys the app matches and shows come from the configuration,
+// and the upper-case cover alias follows the bound key instead of a hard-coded C.
+func TestReboundKeys(t *testing.T) {
+	keys := config.Default().Keys
+	keys.Download, keys.Quit, keys.OpenCover = "x", "Q", "v"
+	e := entry("a", "First")
+	e.CoverURL = "https://example.invalid/cover.jpg"
+	h := newHarnessKeys(t, 120, keys, e)
+	var opened []string
+	app := h.app()
+	app.svc.Open = func(url string) error {
+		opened = append(opened, url)
+		return nil
+	}
+	h.model = app
+	h.browse(catalog.History)
+	if view := h.view(); !strings.Contains(view, "x download") || !strings.Contains(view, "v cover") {
+		t.Fatalf("the hint line lacks the bound keys:\n%s", view)
+	}
+	h.press("d")
+	if h.app().results.confirm != nil {
+		t.Fatal("d opened the download prompt after download was rebound")
+	}
+	h.press("x")
+	if h.app().results.confirm == nil {
+		t.Fatal("x did not open the download prompt")
+	}
+	h.press("y")
+	if len(h.dispatch.calls) != 1 {
+		t.Fatalf("y did not confirm the prompt: submits %v", h.dispatch.calls)
+	}
+	h.press("V")
+	if len(opened) != 1 || opened[0] != e.CoverURL {
+		t.Fatalf("V did not open the cover with open_cover bound to v: %v", opened)
+	}
+	if cmd := h.update(keyMsg("Q")); !isQuit(cmd) {
+		t.Fatal("Q did not quit")
+	}
+}
 
 // A3: keys pressed while discovery streams follow the selected identity. When
 // the undated abook.link snapshot lands first, dated AudioBookBay rows that
@@ -74,7 +115,7 @@ func TestQWithPromptOpenCancelsWithoutQuitting(t *testing.T) {
 // A3: Esc goes Home from Downloads, as it does from Sources and Results.
 func TestEscReturnsHomeFromEveryScreen(t *testing.T) {
 	h := newHarness(t, 120, entry("a", "First"))
-	for _, screen := range []string{"f2", "f3", "f4"} {
+	for _, screen := range []string{"f2", "f3", "f4", "f5"} {
 		h.press(screen, "esc")
 		if got := h.app().screen; got != screenHome {
 			t.Errorf("esc from %s: screen %d, want Home", screen, got)

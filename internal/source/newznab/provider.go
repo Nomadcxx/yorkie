@@ -23,7 +23,7 @@ import (
 
 const (
 	// audiobooks is the Newznab category for audiobooks.
-	audiobooks = "3030"
+	audiobooks = 3030
 	feedLimit  = 4 << 20
 )
 
@@ -33,13 +33,15 @@ var (
 )
 
 type Provider struct {
-	name string
-	http *httpx.Client
-	key  string
+	name       string
+	http       *httpx.Client
+	key        string
+	categories []int
 }
 
-// New reads the indexer whose API lives at endpoint + "/api".
-func New(name, endpoint, apiKey string) (*Provider, error) {
+// New reads the indexer whose API lives at endpoint + "/api". It searches the
+// given categories, or just audiobooks when none are configured.
+func New(name, endpoint, apiKey string, categories []int) (*Provider, error) {
 	if apiKey == "" {
 		return nil, errors.New(name + " requires an API key")
 	}
@@ -47,7 +49,10 @@ func New(name, endpoint, apiKey string) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Provider{name: name, http: client, key: apiKey}, nil
+	if len(categories) == 0 {
+		categories = []int{audiobooks}
+	}
+	return &Provider{name: name, http: client, key: apiKey, categories: categories}, nil
 }
 
 func (p *Provider) Name() string { return p.name }
@@ -83,7 +88,7 @@ func (it item) attr(name string) string {
 }
 
 func (p *Provider) Search(ctx context.Context, text string) ([]catalog.Entry, error) {
-	body, err := p.get(ctx, url.Values{"t": {"search"}, "cat": {audiobooks}, "q": {text}, "limit": {"100"}}, feedLimit)
+	body, err := p.get(ctx, url.Values{"t": {"search"}, "cat": {categoryList(p.categories)}, "q": {text}, "limit": {"100"}}, feedLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -186,6 +191,78 @@ func (p *Provider) Latest(context.Context, catalog.Category) ([]catalog.Entry, e
 // The catalog's metadata lookup fills in the rest.
 func (p *Provider) Details(_ context.Context, entry catalog.Entry) (catalog.Entry, error) {
 	return entry, nil
+}
+
+// MissingCategoryError says the indexer does not list a configured category.
+// Found holds every category it does list.
+type MissingCategoryError struct {
+	Found map[int]string
+}
+
+func (e *MissingCategoryError) Error() string { return "not an audiobook indexer" }
+
+// Categories lets the settings screen offer what the indexer lists.
+func (e *MissingCategoryError) Categories() map[int]string { return e.Found }
+
+type capsDoc struct {
+	Categories []struct {
+		ID      int    `xml:"id,attr"`
+		Name    string `xml:"name,attr"`
+		Subcats []struct {
+			ID   int    `xml:"id,attr"`
+			Name string `xml:"name,attr"`
+		} `xml:"subcat"`
+	} `xml:"categories>category"`
+}
+
+// Caps lists the indexer's categories, parent categories and subcategories
+// alike, keyed by ID.
+func (p *Provider) Caps(ctx context.Context) (map[int]string, error) {
+	body, err := p.get(ctx, url.Values{"t": {"caps"}}, feedLimit)
+	if err != nil {
+		return nil, err
+	}
+	var f feed
+	if xml.Unmarshal(body, &f) == nil && f.XMLName.Local == "error" {
+		if err := failure(f); err != nil {
+			return nil, err
+		}
+	}
+	var caps capsDoc
+	if err := xml.Unmarshal(body, &caps); err != nil {
+		return nil, errors.New("indexer returned malformed XML")
+	}
+	found := make(map[int]string)
+	for _, c := range caps.Categories {
+		found[c.ID] = c.Name
+		for _, s := range c.Subcats {
+			found[s.ID] = s.Name
+		}
+	}
+	return found, nil
+}
+
+// Check reports whether the indexer lists every configured category.
+func (p *Provider) Check(ctx context.Context) error {
+	caps, err := p.Caps(ctx)
+	if err != nil {
+		return err
+	}
+	for _, want := range p.categories {
+		if _, ok := caps[want]; !ok {
+			return &MissingCategoryError{Found: caps}
+		}
+	}
+	return nil
+}
+
+// categoryList joins the categories the way the cat parameter wants them.
+func categoryList(cats []int) string {
+	parts := make([]string, len(cats))
+	for i, c := range cats {
+		parts[i] = strconv.Itoa(c)
+	}
+	return strings.Join(parts, ",")
 }
 
 // Artifact downloads the entry's NZB. It only reads, so a failure is definite.

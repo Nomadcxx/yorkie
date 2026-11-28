@@ -90,7 +90,7 @@ frame() {
 	# tabs tmux records where the renderer skipped blank cells with HT.)
 	joined=$(wc -l <"$base.joined")
 	check "$name: no line wider than $W ($((lines - joined)) wrapped)" "[[ $joined -eq $lines ]]"
-	check "$name: tab bar on the first line" "head -1 '$base.txt' | grep -q 'F1 Home.*F4 Sources'"
+	check "$name: tab bar on the first line" "head -1 '$base.txt' | grep -q 'F1 Home.*F5 Settings'"
 	for secret in "${SECRETS[@]}"; do
 		if grep -qF -- "$secret" "$base.txt"; then
 			fail "$name: a configured secret is on screen"
@@ -460,6 +460,36 @@ run_matrix() {
 	cap sources-esc
 	active_tab "F1 Home"
 
+	# 15b. Settings. The draft is never saved: no ctrl+s, no y.
+	keys F5
+	sleep 0.3
+	cap settings
+	active_tab "F5 Settings"
+	if ((W >= 100)); then
+		check "settings shows both panes" "has Sources && has Downloaders"
+	else
+		check "settings shows the form pane" "has Sources"
+		keys Tab
+		sleep 0.3
+		cap settings-tab
+		check "Tab focuses the section list" "has Downloaders"
+		keys Tab
+		sleep 0.3
+		cap settings-form
+	fi
+	check "settings masks a secret" "has 'set ·'"
+	keys Escape
+	sleep 0.3
+	cap settings-esc
+	active_tab "F1 Home"
+	keys F5
+	sleep 0.3
+	cap settings-f1
+	keys F1
+	sleep 0.3
+	cap settings-home
+	active_tab "F1 Home"
+
 	# L5. Tab moves focus on Home and Results and cycles the other screens;
 	# Shift+Tab goes back.
 	keys Tab; sleep 0.3; cap tab-home; active_tab "F1 Home"
@@ -478,13 +508,14 @@ run_matrix() {
 exits() {
 	local key where
 	for key in q C-c; do
-		for where in Home Results Details Downloads Sources; do
+		for where in Home Results Details Downloads Sources Settings; do
 			start
 			case $where in
 			Results) browse_history; wait_for entries 30 ;;
 			Details) browse_history; wait_for entries 30; keys Enter; sleep 0.5 ;;
 			Downloads) keys F3; sleep 0.5 ;;
 			Sources) keys F4; sleep 0.3 ;;
+			Settings) keys F5; sleep 0.3 ;;
 			esac
 			stop "$key" "$where"
 		done

@@ -19,13 +19,20 @@ const (
 	screenResults
 	screenDownloads
 	screenSources
+	screenSettings
 )
 
 var (
-	tabs = [...]string{"F1 Home", "F2 Results", "F3 Downloads", "F4 Sources"}
-	// tabKeys switch screens: F1–F4 by position, Tab and Shift+Tab in turn.
-	tabKeys = []string{"f1", "f2", "f3", "f4", "tab", "shift+tab"}
+	tabs = [...]string{"F1 Home", "F2 Results", "F3 Downloads", "F4 Sources", "F5 Settings"}
+	// tabKeys switch screens: F1–F5 by position, Tab and Shift+Tab in turn.
+	tabKeys = []string{"f1", "f2", "f3", "f4", "f5", "tab", "shift+tab"}
+	// fKeys are the function keys alone: they always switch screens, even
+	// while the settings model is editing, capturing a key or prompting.
+	fKeys = tabKeys[:5]
 )
+
+// firstRunWelcome is the note the settings screen shows until the first save.
+const firstRunWelcome = "Welcome to Yorkie. Set up at least one source and one downloader, then save with Ctrl+S."
 
 type App struct {
 	config        *config.Config
@@ -34,6 +41,10 @@ type App struct {
 	width, height int
 	screen        int
 	noColor       bool
+	// pal is the palette rendered from the config theme and sources.
+	pal palette
+	// keys maps the configured key bindings to action names and back.
+	keys bindings
 
 	editing bool
 	input   string
@@ -41,9 +52,14 @@ type App struct {
 	home      homeModel
 	results   resultsModel
 	downloads downloadsModel
+	// settings edits the configuration, F5; its draft survives tab switches.
+	settings settingsModel
 
 	// quitting holds a quit that waits for y while a submission is in flight.
 	quitting bool
+	// discarding holds a quit from any screen that waits for y while the
+	// Settings draft is dirty.
+	discarding bool
 
 	polling        bool
 	pollGeneration int
@@ -53,16 +69,89 @@ type App struct {
 
 type toastExpiredMsg struct{ id int }
 
+// bindings indexes the rebindable keys of a configuration. It maps a pressed
+// key to the action it performs, and an action back to its key for hints.
+// Actions are the configuration's field names in snake case: "search",
+// "download", "open_source", "open_cover", "refresh", "pause", "resume",
+// "filter_backend", "filter_state" and "quit". Navigation, confirmation and
+// the function keys are fixed and never appear here.
+type bindings struct {
+	byAction map[string]string
+	byKey    map[string]string
+}
+
+// newBindings reads k. An unset key falls back to the default, mirroring
+// themePalette. When open_cover is a lower-case letter, its upper-case letter
+// also opens the cover, so "C" matches "c" by default.
+func newBindings(k config.Keys) bindings {
+	d := config.Default().Keys
+	b := bindings{byAction: make(map[string]string), byKey: make(map[string]string)}
+	for _, act := range []struct {
+		name     string
+		key      *string
+		fallback *string
+	}{
+		{"search", &k.Search, &d.Search}, {"download", &k.Download, &d.Download},
+		{"open_source", &k.OpenSource, &d.OpenSource}, {"open_cover", &k.OpenCover, &d.OpenCover},
+		{"refresh", &k.Refresh, &d.Refresh}, {"pause", &k.Pause, &d.Pause},
+		{"resume", &k.Resume, &d.Resume}, {"filter_backend", &k.FilterBackend, &d.FilterBackend},
+		{"filter_state", &k.FilterState, &d.FilterState}, {"quit", &k.Quit, &d.Quit},
+	} {
+		if *act.key == "" {
+			*act.key = *act.fallback
+		}
+		b.byAction[act.name] = *act.key
+		b.byKey[*act.key] = act.name
+	}
+	if up := k.CoverAlias(); up != "" {
+		b.byKey[up] = "open_cover"
+	}
+	return b
+}
+
+// action is the action a pressed key performs, or "" when the key does
+// nothing bound, including navigation and the fixed keys.
+func (b bindings) action(key string) string { return b.byKey[key] }
+
+// hint is an action's bound key before its hint label, as "x download".
+func (b bindings) hint(action, label string) string { return b.byAction[action] + " " + label }
+
 func NewApp(cfg *config.Config, noColor bool) App {
-	return App{config: cfg, ctx: context.Background(), width: 80, height: 24, noColor: noColor, results: resultsModel{title: "No search yet"}}
+	var keys config.Keys
+	if cfg != nil {
+		keys = cfg.Keys
+	}
+	m := App{config: cfg, ctx: context.Background(), width: 80, height: 24, noColor: noColor, pal: themePalette(cfg, nil), keys: newBindings(keys), settings: newSettings(cfg), results: resultsModel{title: "No search yet"}}
+	if cfg != nil && !cfg.Exists {
+		// With nothing on disk yet, the first screen is the setup form.
+		m.screen = screenSettings
+		m.settings.welcome = firstRunWelcome
+	}
+	return m
 }
 
 func (m App) WithServices(ctx context.Context, svc Services) App {
 	m.ctx, m.svc = ctx, svc
+	// A source's own colour wins over the theme's, so the palette is
+	// rebuilt once the sources are known.
+	m.pal = themePalette(m.config, svc.Sources)
 	return m
 }
 
-func (m App) style() style { return style{noColor: m.noColor} }
+// themePalette renders a config's theme together with its sources.
+// config.Validate rejects an invalid colour, so the fallback to the default
+// palette is unreachable in practice; it never panics on one.
+func themePalette(cfg *config.Config, sources []SourceInfo) palette {
+	if cfg != nil {
+		if p, err := newPalette(cfg.Theme, sources); err == nil {
+			return p
+		}
+	}
+	p, _ := newPalette(config.Default().Theme, sources)
+	return p
+}
+
+func (m App) style() style { return style{noColor: m.noColor, p: m.pal} }
 
 // Init starts the first poll through Update, which records it as running.
 func (m App) Init() tea.Cmd {
@@ -202,8 +291,21 @@ func (m App) update(msg tea.Msg) (App, tea.Cmd) {
 		if msg.id == m.toastID {
 			m.toast = ""
 		}
+	case probeDoneMsg, importDoneMsg:
+		var cmd tea.Cmd
+		m.settings, cmd = m.settings.update(msg, m.svc)
+		return m, cmd
+	case settingsSavedMsg:
+		m.settings, _ = m.settings.update(msg, m.svc)
+		if msg.err != nil {
+			return m, nil // the model already shows the save error
+		}
+		return m.applied(msg.cfg)
 	case tea.PasteMsg:
-		if m.editing || (m.screen == screenHome && m.home.focus == focusSearch) {
+		switch {
+		case m.screen == screenSettings:
+			m.settings, _ = m.settings.update(msg, m.svc)
+		case m.editing || (m.screen == screenHome && m.home.focus == focusSearch):
 			m.addInput(msg.Content)
 		}
 	case tea.KeyPressMsg:
@@ -231,8 +333,13 @@ func (m App) quit() (App, tea.Cmd) {
 	return m, tea.Quit
 }
 
-// askQuit quits, or asks first while a submission is in flight.
+// askQuit quits, or asks first while the Settings draft is dirty or a
+// submission is in flight. Ctrl+C is the only way out that never asks.
 func (m App) askQuit() (App, tea.Cmd) {
+	if m.settings.dirty() {
+		m.discarding = true
+		return m, nil
+	}
 	if len(m.results.submitting) > 0 {
 		m.quitting = true
 		return m, nil
@@ -252,7 +359,17 @@ func (m App) key(msg tea.KeyPressMsg) (App, tea.Cmd) {
 		}
 		return m, nil
 	}
-	if m.screen == screenHome && !slices.Contains(tabKeys[:4], key) {
+	if m.discarding {
+		m.discarding = false
+		if key == "y" {
+			return m.quit()
+		}
+		if !slices.Contains(fKeys, key) {
+			return m, nil
+		}
+		// F-keys still switch screens; the prompt simply drops.
+	}
+	if m.screen == screenHome && !slices.Contains(fKeys, key) {
 		return m.updateHome(msg)
 	}
 	if m.editing {
@@ -274,8 +391,19 @@ func (m App) key(msg tea.KeyPressMsg) (App, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.screen == screenSettings {
+		if !slices.Contains(fKeys, key) {
+			// The settings model owns everything else: Tab and Shift+Tab
+			// move between its panes, like Results.
+			return m.updateSettings(msg)
+		}
+		// F1–F5 always switch screens; leaving closes an open editor with
+		// its buffer kept in the draft, disarms a capture and cancels a
+		// prompt unanswered.
+		m.settings = m.settings.detached()
+	}
 	switch {
-	case slices.Contains(tabKeys, key) && (m.screen != screenResults || slices.Contains(tabKeys[:4], key)):
+	case slices.Contains(tabKeys, key) && (m.screen != screenResults || slices.Contains(fKeys, key)):
 		// Leaving a screen cancels its pending prompt; it never confirms one.
 		m.results.confirm, m.downloads.confirm, m.downloads.target = nil, "", ""
 	case m.screen == screenResults && m.results.confirm != nil:
@@ -284,9 +412,7 @@ func (m App) key(msg tea.KeyPressMsg) (App, tea.Cmd) {
 		return m.answerControl(key)
 	}
 	switch key {
-	case "q":
-		return m.askQuit()
-	case "f1", "f2", "f3", "f4":
+	case "f1", "f2", "f3", "f4", "f5":
 		return m.show(slices.Index(tabKeys, key))
 	case "tab", "shift+tab":
 		if m.screen == screenResults {
@@ -298,7 +424,11 @@ func (m App) key(msg tea.KeyPressMsg) (App, tea.Cmd) {
 			return m.show((m.screen + 1) % len(tabs))
 		}
 		return m.show((m.screen + len(tabs) - 1) % len(tabs))
-	case "/":
+	}
+	switch m.keys.action(key) {
+	case "quit":
+		return m.askQuit()
+	case "search":
 		if m.screen != screenResults {
 			m.home.focus = focusSearch
 			return m.show(screenHome)
@@ -318,6 +448,76 @@ func (m App) key(msg tea.KeyPressMsg) (App, tea.Cmd) {
 		m.screen = screenHome
 	}
 	return m, nil
+}
+
+// updateSettings gives a key to the settings model: it navigates, edits and
+// saves. At rest, its quit key leaves (asking first when the draft is dirty)
+// and esc goes Home; a prompt or an open editor keeps them.
+func (m App) updateSettings(msg tea.KeyPressMsg) (App, tea.Cmd) {
+	s := m.settings
+	if s.editing == nil && s.confirming == confirmNone && s.capture == nil && s.imp == nil {
+		switch {
+		case m.keys.action(msg.String()) == "quit":
+			return m.askQuit()
+		case msg.String() == "esc" && !s.consumesEsc():
+			m.screen = screenHome
+			return m, nil
+		}
+	}
+	var cmd tea.Cmd
+	m.settings, cmd = s.update(msg, m.svc)
+	return m, cmd
+}
+
+// applied adopts a saved config: it rebuilds the services around it and
+// repaints the screen. A failed rebuild keeps the running services as they
+// were and says so — the file on disk already holds the new config, so the
+// toast must not read like the save failed. Rebuild errors never carry
+// secrets.
+func (m App) applied(cfg *config.Config) (App, tea.Cmd) {
+	if m.svc.Rebuild == nil {
+		m.config = cfg
+		m.settings.welcome = ""
+		return m.notify("Settings saved")
+	}
+	out, err := m.svc.Rebuild(m.ctx, cfg)
+	if err != nil {
+		return m.notify("Saved; services not rebuilt: " + err.Error())
+	}
+	if m.results.cancel != nil {
+		m.results.cancel()
+		m.results.loading = false
+	}
+	// The cancelled search may still have a message in flight; bumping the
+	// request id makes the results model drop it.
+	m.results.request++
+	// The settings seams are not rebuilt from the config: a Services that
+	// omits one keeps the old one. Kitty comes from the new config.
+	if out.Covers == nil {
+		out.Covers = m.svc.Covers
+	}
+	if out.Open == nil {
+		out.Open = m.svc.Open
+	}
+	if out.Probe == nil {
+		out.Probe = m.svc.Probe
+	}
+	if out.Save == nil {
+		out.Save = m.svc.Save
+	}
+	if out.Import == nil {
+		out.Import = m.svc.Import
+	}
+	if out.Rebuild == nil {
+		out.Rebuild = m.svc.Rebuild
+	}
+	m.svc = out
+	m.config = cfg
+	m.settings.welcome = ""
+	// Sources carry their own colours, and the bound keys may have moved.
+	m.pal = themePalette(cfg, out.Sources)
+	m.keys = newBindings(cfg.Keys)
+	return m.notify("Settings saved")
 }
 
 // show switches to screen and starts what it needs.
@@ -349,25 +549,25 @@ func (m App) hints() string {
 	case m.screen == screenHome && m.home.focus == focusSearch:
 		keys = []string{"type to search", "enter go", "tab next", "↓ categories", "ctrl+c quit"}
 	case m.screen == screenHome && m.home.focus < focusSearchButton:
-		keys = []string{"space tick", "enter browse", "tab next", "/ search", "q quit"}
+		keys = []string{"space tick", "enter browse", "tab next", m.keys.hint("search", "search"), m.keys.hint("quit", "quit")}
 	case m.screen == screenHome:
-		keys = []string{"enter go", "tab next", "/ search", "q quit"}
+		keys = []string{"enter go", "tab next", m.keys.hint("search", "search"), m.keys.hint("quit", "quit")}
 	case m.screen == screenResults && m.results.detail:
-		keys = []string{"↑↓ scroll", "d download", "esc back", "o source"}
+		keys = []string{"↑↓ scroll", m.keys.hint("download", "download"), "esc back", m.keys.hint("open_source", "source")}
 		if cover {
-			keys = append(keys, "c cover")
+			keys = append(keys, m.keys.hint("open_cover", "cover"))
 		}
 		keys = append(keys, "tab list")
 	case m.screen == screenResults:
-		keys = []string{"↑↓ move", "enter details", "d download", "/ search", "esc home", "r refresh", "o source"}
+		keys = []string{"↑↓ move", "enter details", m.keys.hint("download", "download"), m.keys.hint("search", "search"), "esc home", m.keys.hint("refresh", "refresh"), m.keys.hint("open_source", "source")}
 		if cover {
-			keys = append(keys, "c cover")
+			keys = append(keys, m.keys.hint("open_cover", "cover"))
 		}
 		keys = append(keys, "tab details")
 	case m.screen == screenDownloads:
-		keys = []string{"↑↓ move", "p pause", "u resume", "esc home", "b backend", "s state", "r refresh"}
+		keys = []string{"↑↓ move", m.keys.hint("pause", "pause"), m.keys.hint("resume", "resume"), "esc home", m.keys.hint("filter_backend", "backend"), m.keys.hint("filter_state", "state"), m.keys.hint("refresh", "refresh")}
 	default:
-		keys = []string{"esc home", "q quit"}
+		keys = []string{"esc home", m.keys.hint("quit", "quit")}
 	}
 	var shown []string
 	for _, k := range keys {
@@ -386,14 +586,18 @@ func (m App) footer() []string {
 	switch {
 	case m.quitting:
 		lines = append(wrap("A download is still being sent and may be left unresolved.", m.width), "Quit anyway? y quit · any other key cancels")
+	case m.discarding:
+		lines = []string{"Discard unsaved settings? y/n"}
 	case m.screen == screenResults && m.results.confirm != nil:
 		lines = m.confirmPrompt()
 	case m.screen == screenDownloads && m.downloads.confirm != "":
 		item, _ := m.downloads.targetItem()
 		action := m.downloads.confirm
-		lines = prompt(m.width, strings.ToUpper(action[:1])+action[1:], item.Title, "on "+displayName(item.Backend), "y "+action+" · any other key cancels")
+		lines = prompt(m.width, strings.ToUpper(action[:1])+action[1:], item.Title, "on "+m.displayName(item.Backend), "y "+action+" · any other key cancels")
 	case m.toast != "":
 		return []string{st.accent(m.toast)}
+	case m.screen == screenSettings:
+		return []string{st.dim(m.settings.hints())}
 	case m.screen == screenHome:
 		return []string{center(st.dim(m.hints()), m.width)}
 	default:
@@ -454,6 +658,8 @@ func (m App) View() tea.View {
 		body = m.downloadsLines(m.width, height)
 	case screenSources:
 		body = m.sourcesLines()
+	case screenSettings:
+		body = m.settings.view(m.width, height, st)
 	}
 
 	lines := []string{bar}
@@ -495,13 +701,13 @@ func (m *App) resultsBody(height int) []string {
 	listFocus, detailFocus := !m.editing && !r.detail, !m.editing && r.detail
 	if !m.wideLayout() {
 		if r.detail {
-			return append(out, st.panel(m.detailTitle(), details(m.width), m.width, height, detailFocus, detailHue)...)
+			return append(out, st.panel(m.detailTitle(), details(m.width), m.width, height, detailFocus, st.p.details)...)
 		}
-		return append(out, st.panel(r.heading(), m.listLines(m.width-2, height-2), m.width, height, listFocus, listHue)...)
+		return append(out, st.panel(r.heading(), m.listLines(m.width-2, height-2), m.width, height, listFocus, st.p.list)...)
 	}
 	listWidth := m.listWidth()
-	left := st.panel(r.heading(), m.listLines(listWidth-2, height-2), listWidth, height, listFocus, listHue)
-	right := st.panel(m.detailTitle(), details(m.width-listWidth-1), m.width-listWidth-1, height, detailFocus, detailHue)
+	left := st.panel(r.heading(), m.listLines(listWidth-2, height-2), listWidth, height, listFocus, st.p.list)
+	right := st.panel(m.detailTitle(), details(m.width-listWidth-1), m.width-listWidth-1, height, detailFocus, st.p.details)
 	for i := range left {
 		out = append(out, left[i]+" "+right[i])
 	}
@@ -523,7 +729,7 @@ func (m App) sourcesLines() []string {
 		if detail != "" && configured {
 			state += st.dim(" · " + detail)
 		}
-		return "  " + fit(displayName(name), 15) + state
+		return "  " + fit(m.displayName(name), 15) + state
 	}
 	source := func(name string) string {
 		status, ok := m.home.sources[name]
@@ -555,19 +761,23 @@ func (m App) sourcesLines() []string {
 	if m.svc.Kitty {
 		covers = "inline (Kitty)"
 	}
-	return []string{
+	lines := []string{
 		st.accent("Sources"),
 		row("audiobookbay", c.BayURL != "", source("audiobookbay"), ""),
 		row("abooklink", c.AbookURL != "", source("abooklink"), ""),
-		st.accent("Indexers"),
-		row("althub", c.AltHUBURL != "", source("althub"), "search only"),
-		row("nzbgeek", c.NZBgeekURL != "", source("nzbgeek"), "search only"),
-		row("dognzb", c.DOGnzbURL != "", source("dognzb"), "search only"),
+	}
+	if len(c.Indexers) > 0 {
+		lines = append(lines, st.accent("Indexers"))
+		for _, ix := range c.Indexers {
+			lines = append(lines, row(ix.Name, ix.URL != "", source(ix.Name), "search only"))
+		}
+	}
+	return append(lines,
 		st.accent("Downloaders"),
 		row("qbittorrent", c.QBittorrentURL != "", backend("qbittorrent"), "category "+c.QBittorrentCategory),
 		row("sabnzbd", c.SABnzbdURL != "", backend("sabnzbd"), "category "+c.SABnzbdCategory),
 		st.accent("Library"),
 		row("Audiobookshelf", c.AudiobookshelfURL != "", library, ""),
-		st.accent("Covers") + "  " + covers + st.dim(fmt.Sprintf(" · protocol %s", c.CoverProtocol)),
-	}
+		st.accent("Covers")+"  "+covers+st.dim(fmt.Sprintf(" · protocol %s", c.CoverProtocol)),
+	)
 }

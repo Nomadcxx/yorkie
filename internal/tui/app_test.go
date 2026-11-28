@@ -9,7 +9,7 @@ import (
 )
 
 func TestShellNavigation(t *testing.T) {
-	m := NewApp(&config.Config{CoverProtocol: config.CoverNone}, true)
+	m := NewApp(&config.Config{Exists: true, CoverProtocol: config.CoverNone}, true)
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 40, Height: 20})
 	view := updated.View().Content
 	if !strings.Contains(view, "yorkie") || strings.ContainsRune(view, '\x1b') {

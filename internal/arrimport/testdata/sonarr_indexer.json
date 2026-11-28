@@ -1,0 +1,35 @@
+[
+  {
+    "id": 10,
+    "name": "NZBgeek",
+    "enable": true,
+    "protocol": "usenet",
+    "implementation": "Newznab",
+    "fields": [
+      { "name": "baseUrl", "value": "https://api.nzbgeek.info" },
+      { "name": "apiPath", "value": "/api" },
+      { "name": "apiKey", "value": "REALNEWNZBKEY123" },
+      { "name": "categories", "value": [5000, 7000] }
+    ]
+  },
+  {
+    "id": 11,
+    "name": "DOGnzb",
+    "enable": true,
+    "protocol": "usenet",
+    "implementation": "Newznab",
+    "fields": [
+      { "name": "baseUrl", "value": "https://api.dognzb.co" },
+      { "name": "apiPath", "value": "/api" },
+      { "name": "apiKey", "value": "********" }
+    ]
+  },
+  {
+    "id": 12,
+    "name": "Fanzub",
+    "enable": true,
+    "protocol": "usenet",
+    "implementation": "Fanzub",
+    "fields": [{ "name": "url", "value": "https://rss.example/feed" }]
+  }
+]

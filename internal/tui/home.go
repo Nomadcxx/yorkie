@@ -152,10 +152,13 @@ func (m App) updateHome(msg tea.KeyPressMsg) (App, tea.Cmd) {
 		if h.focus > focusSearch && h.focus < focusSearchButton {
 			h.ticked[h.focus-1] = !h.ticked[h.focus-1]
 		}
-	case "/":
-		h.focus = focusSearch
-	case "q":
-		return m.askQuit()
+	default:
+		switch m.keys.action(key) {
+		case "search":
+			h.focus = focusSearch
+		case "quit":
+			return m.askQuit()
+		}
 	}
 	return m, nil
 }
@@ -190,9 +193,9 @@ func (m App) searchBox(width int, focused bool) []string {
 		query = "…" + terminal.TruncateLeft(query, cells(query)-inner+1, "")
 	}
 	if m.input == "" {
-		query += st.dim("Search AudioBookBay and abook.link")
+		query += st.dim("Search your sources")
 	}
-	return st.box("", []string{" " + query}, width, focused, listHue)
+	return st.box("", []string{" " + query}, width, focused, st.p.list)
 }
 
 // homeLines centres the landing page: header, search box, the category grid,
@@ -249,7 +252,7 @@ func (m App) homeLines(width, height int) []string {
 		if err := h.sources[name].Error; err != "" {
 			state = st.bad(err)
 		}
-		health = append(health, displayName(name)+" "+state)
+		health = append(health, m.displayName(name)+" "+state)
 	}
 	if len(health) > 0 {
 		block = append(block, "", center(strings.Join(health, st.dim(" · ")), boxWidth))

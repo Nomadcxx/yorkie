@@ -145,7 +145,8 @@ func cycle(options []string, value string) string {
 
 func (m App) updateDownloads(msg tea.KeyPressMsg) (App, tea.Cmd) {
 	d := &m.downloads
-	switch msg.String() {
+	key := msg.String()
+	switch key {
 	case "esc":
 		m.screen = screenHome
 		return m, nil
@@ -153,28 +154,31 @@ func (m App) updateDownloads(msg tea.KeyPressMsg) (App, tea.Cmd) {
 		d.cursor--
 	case "down", "j":
 		d.cursor++
-	case "b":
-		d.backend = cycle(backendFilters, d.backend)
-	case "s":
-		d.state = cycle(stateFilters, d.state)
-	case "r":
-		return m.poll()
-	case "p", "u":
-		item, ok := d.current()
-		if !ok {
+	default:
+		switch action := m.keys.action(key); action {
+		case "filter_backend":
+			d.backend = cycle(backendFilters, d.backend)
+		case "filter_state":
+			d.state = cycle(stateFilters, d.state)
+		case "refresh":
+			return m.poll()
+		case "pause", "resume":
+			item, ok := d.current()
+			if !ok {
+				return m, nil
+			}
+			pause := action == "pause"
+			switch {
+			case m.svc.Controls[item.Backend] == nil:
+				return m.notify(m.displayName(item.Backend) + " controls are not configured")
+			case !controllable(item, pause):
+				return m.notify(fmt.Sprintf("Cannot %s a %s job", map[bool]string{true: "pause", false: "resume"}[pause], item.State))
+			}
+			d.confirm, d.target = map[bool]string{true: "pause", false: "resume"}[pause], itemKey(item)
+			return m, nil
+		default:
 			return m, nil
 		}
-		pause := msg.String() == "p"
-		switch {
-		case m.svc.Controls[item.Backend] == nil:
-			return m.notify(displayName(item.Backend) + " controls are not configured")
-		case !controllable(item, pause):
-			return m.notify(fmt.Sprintf("Cannot %s a %s job", map[bool]string{true: "pause", false: "resume"}[pause], item.State))
-		}
-		d.confirm, d.target = map[bool]string{true: "pause", false: "resume"}[pause], itemKey(item)
-		return m, nil
-	default:
-		return m, nil
 	}
 	// Moving within the list: keep the selected identity in step.
 	rows := d.visible()
@@ -277,7 +281,7 @@ func (m *App) downloadsLines(width, height int) []string {
 	}
 	filter := "all backends"
 	if d.backend != "" {
-		filter = displayName(d.backend)
+		filter = m.displayName(d.backend)
 	}
 	if d.state != "" {
 		filter += ", " + d.state
@@ -291,7 +295,7 @@ func (m *App) downloadsLines(width, height int) []string {
 		if err == "" {
 			continue
 		}
-		label := displayName(name) + " offline"
+		label := m.displayName(name) + " offline"
 		if at, ok := d.snapshot.Observed[name]; ok {
 			label += ", showing jobs last seen " + at.Local().Format("15:04:05")
 		}
@@ -335,7 +339,7 @@ func (m App) queueRow(item queue.Item, width int, selected bool) string {
 	bar := ""
 	if item.Progress != nil {
 		pct = fmt.Sprintf("%3.0f%%", min(max(*item.Progress, 0), 1)*100)
-		bar = progressBar(*item.Progress, 10, m.noColor || selected)
+		bar = st.progressBar(*item.Progress, 10, selected)
 	}
 	size := ""
 	if item.BytesTotal != nil {

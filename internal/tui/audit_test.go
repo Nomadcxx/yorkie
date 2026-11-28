@@ -193,8 +193,8 @@ func TestSendingWording(t *testing.T) {
 	}
 }
 
-// L5: Tab moves focus on Home and Results and cycles the other screens;
-// Shift+Tab goes back. On Results Tab only cancels an open prompt.
+// L5: Tab moves focus on Home, Results and Settings and cycles the other
+// screens; Shift+Tab goes back. On Results Tab only cancels an open prompt.
 func TestTabCyclesScreens(t *testing.T) {
 	h := newHarness(t, 120, entry("a", "First"))
 	h.press("tab")
@@ -206,11 +206,20 @@ func TestTabCyclesScreens(t *testing.T) {
 		t.Fatalf("tab on Results: screen %d, details focused %v", a.screen, a.results.detail)
 	}
 	h.press("f3")
-	for _, want := range []int{screenSources, screenHome} {
+	for _, want := range []int{screenSources, screenSettings} {
 		h.press("tab")
 		if got := h.app().screen; got != want {
 			t.Fatalf("tab: screen %d, want %d", got, want)
 		}
+	}
+	// Tab on Settings moves pane focus, like Results; Shift+Tab returns.
+	h.press("tab")
+	if a := h.app(); a.screen != screenSettings || !a.settings.listFocus {
+		t.Fatalf("tab on Settings: screen %d, list focus %v", a.screen, a.settings.listFocus)
+	}
+	h.send(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab, Mod: tea.ModShift}))
+	if a := h.app(); a.screen != screenSettings || a.settings.listFocus {
+		t.Fatalf("shift+tab on Settings: screen %d, list focus %v", a.screen, a.settings.listFocus)
 	}
 	h.press("f4")
 	h.send(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab, Mod: tea.ModShift}))

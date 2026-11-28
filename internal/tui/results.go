@@ -10,6 +10,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	terminal "github.com/charmbracelet/x/ansi"
+
 	"github.com/Nomadcxx/yorkie/internal/catalog"
 	"github.com/Nomadcxx/yorkie/internal/cover"
 )
@@ -230,10 +232,8 @@ type openedURLMsg struct{ err error }
 func (m App) updateResults(msg tea.KeyPressMsg) (App, tea.Cmd) {
 	r := &m.results
 	key := msg.String()
-	if key == "C" {
-		key = "c"
-	}
-	if e, ok := r.current(); ok && slices.Contains([]string{"enter", "d", "o", "c"}, key) {
+	action := m.keys.action(key)
+	if e, ok := r.current(); ok && (key == "enter" || action == "download" || action == "open_source" || action == "open_cover") {
 		// Acting on the cursor row makes it the selection, so a later
 		// snapshot cannot move the cursor away from what the user acted on.
 		r.selected = e.Key()
@@ -284,23 +284,26 @@ func (m App) updateResults(msg tea.KeyPressMsg) (App, tea.Cmd) {
 			return m, openCmd(m.ctx, m.svc.Catalog, e)
 		}
 		return m, nil
-	case "d":
-		return m.askDownload()
-	case "r":
-		return m.discover(r.query, r.categories)
-	case "o", "c":
-		e, ok := r.current()
-		target := e.SourceURL
-		if key == "c" {
-			target = e.CoverURL
-		}
-		if !ok || target == "" || m.svc.Open == nil {
-			return m.notify("Nothing to open")
-		}
-		open := m.svc.Open
-		return m, func() tea.Msg { return openedURLMsg{err: open(target)} }
 	default:
-		return m, nil
+		switch action {
+		case "download":
+			return m.askDownload()
+		case "refresh":
+			return m.discover(r.query, r.categories)
+		case "open_source", "open_cover":
+			e, ok := r.current()
+			target := e.SourceURL
+			if action == "open_cover" {
+				target = e.CoverURL
+			}
+			if !ok || target == "" || m.svc.Open == nil {
+				return m.notify("Nothing to open")
+			}
+			open := m.svc.Open
+			return m, func() tea.Msg { return openedURLMsg{err: open(target)} }
+		default:
+			return m, nil
+		}
 	}
 	return m.scheduleCover()
 }
@@ -344,7 +347,21 @@ func (c listColumns) facts(e catalog.Entry) string {
 	return c.rest(e.Format, size, date)
 }
 
-func sourceLabel(name string) string {
+// sourceLabel is the source's short tag in the list column. A configured
+// source uses its own tag, or the first cells of its label.
+func (m App) sourceLabel(name string) string {
+	for _, src := range m.svc.Sources {
+		if src.Name != name {
+			continue
+		}
+		switch {
+		case src.Short != "":
+			return src.Short
+		case src.Label != "":
+			return terminal.Truncate(src.Label, 6, "")
+		}
+		return name
+	}
 	switch name {
 	case "audiobookbay":
 		return "ABB"
@@ -384,15 +401,15 @@ func (m *App) listLines(width, height int) []string {
 	titleWidth := func(rest string) int { return content - 11 - cells(rest) }
 	rest := columns.rest("Format", "Size", "Date")
 	lines := []string{
-		" " + st.sgr(headerSGR, "    "+fit("Title", titleWidth(rest))+" "+fit("Source", 6)+rest),
-		" " + st.sgr(tealMutedSGR, strings.Repeat("─", content)),
+		" " + st.sgr(st.p.header, "    "+fit("Title", titleWidth(rest))+" "+fit("Source", 6)+rest),
+		" " + st.sgr(st.p.list.off, strings.Repeat("─", content)),
 	}
 	if r.err != "" {
 		lines = append(lines, " "+st.bad(r.err))
 	}
 	for _, name := range slices.Sorted(maps.Keys(r.sources)) {
 		if status := r.sources[name]; status.Error != "" {
-			lines = append(lines, " "+st.warn(fmt.Sprintf("%s unavailable: %s", displayName(name), status.Error)))
+			lines = append(lines, " "+st.warn(fmt.Sprintf("%s unavailable: %s", m.displayName(name), status.Error)))
 		}
 	}
 	rows := max(height-len(lines), 1)
@@ -413,10 +430,10 @@ func (m *App) listLines(width, height int) []string {
 			prefix = "› "
 		}
 		rest := columns.facts(e)
-		title, source := fit(e.Title, titleWidth(rest)), fit(sourceLabel(e.Source), 6)
+		title, source := fit(e.Title, titleWidth(rest)), fit(m.sourceLabel(e.Source), 6)
 		row := " " + prefix + marker(e, st) + " " + title + " " + st.source(e.Source, source) + st.dim(rest)
 		if i == r.cursor && !m.noColor {
-			row = st.selected(" " + prefix + marker(e, style{noColor: true}) + " " + title + " " + source + rest + " ")
+			row = st.selected(" " + prefix + marker(e, style{noColor: true, p: st.p}) + " " + title + " " + source + rest + " ")
 		}
 		lines = append(lines, row)
 	}
@@ -426,7 +443,7 @@ func (m *App) listLines(width, height int) []string {
 // detailTitle names the details panel after the entry's source.
 func (m App) detailTitle() string {
 	if e, ok := m.results.current(); ok {
-		return displayName(e.Source)
+		return m.displayName(e.Source)
 	}
 	return "Details"
 }

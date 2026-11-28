@@ -1,0 +1,39 @@
+[
+  {
+    "id": 4,
+    "name": "SABnzbd Secure",
+    "enable": true,
+    "protocol": "usenet",
+    "implementation": "Sabnzbd",
+    "fields": [
+      { "name": "host", "value": "sab" },
+      { "name": "port", "value": 443 },
+      { "name": "useSsl", "value": true },
+      { "name": "urlBase", "value": "/sab" },
+      { "name": "apiKey", "value": "0123456789abcdef" },
+      { "name": "movieCategory", "value": "movies" }
+    ]
+  },
+  {
+    "id": 5,
+    "name": "qBittorrent LAN",
+    "enable": true,
+    "protocol": "torrent",
+    "implementation": "QBittorrent",
+    "fields": [
+      { "name": "host", "value": "192.168.1.20" },
+      { "name": "port", "value": 8080 },
+      { "name": "useSsl", "value": false },
+      { "name": "username", "value": "admin" },
+      { "name": "password", "value": "********" }
+    ]
+  },
+  {
+    "id": 6,
+    "name": "RTorrent",
+    "enable": false,
+    "protocol": "torrent",
+    "implementation": "RTorrent",
+    "fields": []
+  }
+]

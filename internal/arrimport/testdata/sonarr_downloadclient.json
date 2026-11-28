@@ -1,0 +1,44 @@
+[
+  {
+    "id": 1,
+    "name": "qBittorrent",
+    "enable": true,
+    "protocol": "torrent",
+    "implementation": "QBittorrent",
+    "fields": [
+      { "name": "host", "value": "qbittorrent" },
+      { "name": "port", "value": 8080 },
+      { "name": "useSsl", "value": false },
+      { "name": "urlBase", "value": "/qb" },
+      { "name": "username", "value": "yorkie" },
+      { "name": "password", "value": "" },
+      { "name": "tvCategory", "value": "audiobooks" }
+    ]
+  },
+  {
+    "id": 2,
+    "name": "SABnzbd",
+    "enable": true,
+    "protocol": "usenet",
+    "implementation": "Sabnzbd",
+    "fields": [
+      { "name": "host", "value": "sabnzbd" },
+      { "name": "port", "value": 8081 },
+      { "name": "useSsl", "value": false },
+      { "name": "urlBase", "value": "" },
+      { "name": "apiKey", "value": "********" },
+      { "name": "tvCategory", "value": "audio" }
+    ]
+  },
+  {
+    "id": 3,
+    "name": "Deluge",
+    "enable": true,
+    "protocol": "torrent",
+    "implementation": "Deluge",
+    "fields": [
+      { "name": "host", "value": "deluge" },
+      { "name": "port", "value": 58846 }
+    ]
+  }
+]
