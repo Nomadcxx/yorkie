@@ -129,6 +129,44 @@ func (db *DB) ListedEntries(ctx context.Context, category catalog.Category) ([]c
 	return entries, rows.Err()
 }
 
+// CleanIndexerLinks removes credential-bearing URLs saved by older versions.
+func (db *DB) CleanIndexerLinks(ctx context.Context, keys map[string]string) error {
+	// ponytail: scan indexer links at startup and when settings change. Track
+	// completed cleanups per indexer if large libraries make startup slow.
+	rows, err := db.db.QueryContext(ctx, `SELECT source, source_id, source_url FROM entries
+		WHERE source NOT IN ('audiobookbay', 'abooklink') AND source_url <> ''`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type edit struct{ source, id, before, after string }
+	var edits []edit
+	for rows.Next() {
+		var e edit
+		if err := rows.Scan(&e.source, &e.id, &e.before); err != nil {
+			return err
+		}
+		if e.after = catalog.IndexerDetailsLink(e.before, keys[e.source]); e.after != e.before {
+			edits = append(edits, e)
+		}
+	}
+	if err := rows.Err(); err != nil || len(edits) == 0 {
+		return err
+	}
+	tx, err := db.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, e := range edits {
+		if _, err := tx.ExecContext(ctx, `UPDATE entries SET source_url = ?
+			WHERE source = ? AND source_id = ? AND source_url = ?`, e.after, e.source, e.id, e.before); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // MoveOrigin points the stored links of source's entries at origin, the
 // scheme and host of a new site address such as a replacement mirror. Each
 // source URL keeps its path, and a cover hosted on the old address moves with

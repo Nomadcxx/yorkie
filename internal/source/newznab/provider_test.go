@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -95,6 +96,20 @@ func TestBrowseIsUnsupported(t *testing.T) {
 	}
 	if len(*queries) != 0 {
 		t.Fatal("Latest reached the indexer")
+	}
+}
+
+func TestDetailsLinkOmitsEncodedCredentials(t *testing.T) {
+	const key = "fixture+/key"
+	p, err := New("demo", "https://indexer.example", key, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := "https://indexer.example/details?guid=42"
+	values := url.Values{"apikey": {key}, "guid": {"42"}}
+	got := p.detailsURL(item{Comments: "https://indexer.example/details?" + values.Encode(), GUID: link})
+	if got != link {
+		t.Fatal("did not fall back to the public details link")
 	}
 }
 

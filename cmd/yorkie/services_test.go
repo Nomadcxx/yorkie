@@ -5,13 +5,53 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/Nomadcxx/yorkie/internal/catalog"
 	"github.com/Nomadcxx/yorkie/internal/config"
+	"github.com/Nomadcxx/yorkie/internal/store"
 	"github.com/Nomadcxx/yorkie/internal/tui"
 )
+
+func TestBuildCleansSavedIndexerLinks(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "yorkie.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const key = "fixture+/key"
+	const public = "https://indexer.example/details?guid=42"
+	tests := []struct {
+		source, id, original, want string
+	}{
+		{"demo", "1", public + "&" + url.Values{"credentials": {key}}.Encode(), ""},
+		{"removed", "2", public + "&apikey=fixture", ""},
+		{"demo", "3", public, public},
+		{"audiobookbay", "4", "https://audiobookbay.example/abss/4/", "https://audiobookbay.example/abss/4/"},
+	}
+	for _, test := range tests {
+		id := catalog.Identity{Source: test.source, SourceID: test.id}
+		if err := db.UpsertSummary(ctx, catalog.Entry{Identity: id, Title: "Book", Kind: catalog.KindNZB, SourceURL: test.original}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config.Default()
+	cfg.Indexers = []config.Indexer{{Name: "demo", URL: "https://indexer.example", APIKey: key}}
+	if _, err := build(ctx, cfg, db); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range tests {
+		entry, err := db.Entry(ctx, catalog.Identity{Source: test.source, SourceID: test.id})
+		if err != nil || entry.SourceURL != test.want {
+			t.Errorf("stored link for %s:%s has unexpected contents: %v", test.source, test.id, err)
+		}
+	}
+}
 
 const capsXML = `<?xml version="1.0" encoding="UTF-8"?>
 <caps><categories><category id="3000" name="Audio"><subcat id="3030" name="Audiobook"/><subcat id="3040" name="Music"/></category></categories></caps>`

@@ -171,12 +171,7 @@ func guidFrom(link string) string {
 // detailsURL is the item's web page, never a link that carries the API key.
 func (p *Provider) detailsURL(it item) string {
 	for _, raw := range []string{it.Comments, it.GUID} {
-		u, err := url.Parse(strings.TrimSpace(raw))
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
-			continue
-		}
-		u.Fragment, u.RawFragment = "", ""
-		if link := u.String(); !strings.Contains(link, p.key) {
+		if link := catalog.IndexerDetailsLink(raw, p.key); link != "" {
 			return link
 		}
 	}

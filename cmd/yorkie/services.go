@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	terminal "github.com/charmbracelet/x/ansi"
@@ -157,6 +158,7 @@ func build(ctx context.Context, cfg *config.Config, db *store.DB) (cli.Services,
 		}
 		sources = append(sources, abook)
 	}
+	indexerKeys := make(map[string]string, len(cfg.Indexers))
 	for _, ix := range cfg.Indexers {
 		if ix.URL == "" {
 			continue
@@ -166,6 +168,10 @@ func build(ctx context.Context, cfg *config.Config, db *store.DB) (cli.Services,
 			return svc, err
 		}
 		sources = append(sources, provider)
+		indexerKeys[ix.Name] = ix.APIKey
+	}
+	if err := db.CleanIndexerLinks(ctx, indexerKeys); err != nil {
+		return svc, errors.New("could not clean saved indexer links")
 	}
 	discovery := make([]catalog.Source, len(sources))
 	resolvers := make([]downloader.Resolver, len(sources))

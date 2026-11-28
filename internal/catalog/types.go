@@ -1,9 +1,38 @@
 package catalog
 
 import (
+	"net/url"
 	"strings"
 	"time"
 )
+
+// IndexerDetailsLink returns a public HTTP(S) link suitable for history and
+// display. A removed indexer has no known key, so still reject auth parameters.
+func IndexerDetailsLink(raw, key string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return ""
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return ""
+	}
+	for name := range query {
+		switch strings.ToLower(name) {
+		case "apikey", "api_key", "api-key", "token", "password":
+			return ""
+		}
+	}
+	u.Fragment, u.RawFragment = "", ""
+	link := u.String()
+	if key != "" {
+		decodedQuery, _ := url.QueryUnescape(u.RawQuery) // ParseQuery checked the encoding.
+		if strings.Contains(link, key) || strings.Contains(u.Path, key) || strings.Contains(decodedQuery, key) {
+			return ""
+		}
+	}
+	return link
+}
 
 type Identity struct {
 	Source   string `json:"source"`
