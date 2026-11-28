@@ -51,14 +51,21 @@ func Save(c *Config) error {
 	if !strings.HasSuffix(filepath.Base(p), ".toml") {
 		return fmt.Errorf("%s: not a TOML file: yorkie only writes config files named *.toml", p)
 	}
+	// The effective configuration is what Load validates, so it is what Save
+	// validates too: a file that holds a URL while the environment supplies
+	// its key is valid, though the file alone is not.
 	c.normalise()
-	// Fields the process environment overrides go to the file with the
-	// value the file itself held: an environment secret is for the running
-	// session only and must never be written into config.toml.
-	file := c.forFile()
-	if err := file.Validate(); err != nil {
+	if err := c.Validate(); err != nil {
 		return fmt.Errorf("%s: %w", p, err)
 	}
+	// Fields the process environment overrides go to the file with the
+	// value the file itself held: an environment secret is for the running
+	// session only and must never be written into config.toml. The file
+	// copy is normalised on its own, so an override whose file value is
+	// empty (an exported YORKIE_COVER_PROTOCOL that an --env-file lacks)
+	// is written as its default.
+	file := c.forFile()
+	file.normalise()
 	var out strings.Builder
 	if err := saveTemplate.Execute(&out, file); err != nil {
 		return fmt.Errorf("%s: render configuration: %w", p, err)
