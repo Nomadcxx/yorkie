@@ -5,12 +5,13 @@
 # IDs) of six or more characters in .env and .env.*, and every password,
 # api_key, username or library_id in the live config.toml under
 # $XDG_CONFIG_HOME/yorkie (default ~/.config/yorkie), is searched for
-# literally, both as written and with surrounding quotes and whitespace
-# removed, and key-shaped patterns are searched for too. Output names only
-# files and the key or pattern that matched, never a value. Paths listed in
-# scripts/leak-allow.txt (one per line) are exempt from the hex pattern only,
-# for test fixtures holding info-hashes and GUIDs. Exit status: 0 clean,
-# 1 found something, 2 the search itself failed.
+# literally. A .env value is searched both as written and with surrounding
+# quotes and whitespace removed; a config.toml value only unquoted, and only
+# when it is six or more characters. Key-shaped patterns are searched for
+# too. Output names only files and the key or pattern that matched, never a
+# value. Paths listed in scripts/leak-allow.txt (one per line) are exempt
+# from the hex pattern only, for test fixtures holding info-hashes and GUIDs.
+# Exit status: 0 clean, 1 found something, 2 the search itself failed.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -72,15 +73,21 @@ if [[ -f $config_toml ]]; then
 		password | api_key | username | library_id) ;;
 		*) continue ;;
 		esac
+		# Only the unquoted value is searched: the raw text carries quotes, and
+		# a short value in quotes matches ordinary fixtures. A trailing comment
+		# may follow the closing quote, as in Yorkie's own template. A basic
+		# string has its \" and \\ escapes undone; a literal string has none.
 		value=$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' <<<"$raw")
-		if [[ $value =~ ^\"(.*)\"$ || $value =~ ^\'(.*)\'$ ]]; then
+		if [[ $value =~ ^\"(([^\"\\]|\\.)*)\"[[:space:]]*(#.*)?$ ]]; then
 			value=${BASH_REMATCH[1]}
+			value=$(sed -E 's/\\(["\\])/\1/g' <<<"$value")
+		elif [[ $value =~ ^\'([^\']*)\'[[:space:]]*(#.*)?$ ]]; then
+			value=${BASH_REMATCH[1]}
+		else
+			continue
 		fi
-		: >"$work/values"
-		for candidate in "$raw" "$value"; do
-			((${#candidate} >= 6)) && printf '%s\n' "$candidate" >>"$work/values"
-		done
-		[[ -s $work/values ]] || continue
+		((${#value} >= 6)) || continue
+		printf '%s\n' "$value" >"$work/values"
 		check "value of $key (config.toml) appears" -F -f "$work/values" -- .
 	done <"$config_toml"
 fi
