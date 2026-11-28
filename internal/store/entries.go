@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/Nomadcxx/yorkie/internal/catalog"
@@ -124,6 +127,59 @@ func (db *DB) ListedEntries(ctx context.Context, category catalog.Category) ([]c
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()
+}
+
+// MoveOrigin points the stored links of source's entries at origin, the
+// scheme and host of a new site address such as a replacement mirror. Each
+// source URL keeps its path, and a cover hosted on the old address moves with
+// it; covers hosted anywhere else stay as they are.
+func (db *DB) MoveOrigin(ctx context.Context, source, origin string) error {
+	to, err := url.Parse(origin)
+	if err != nil || to.Scheme == "" || to.Host == "" {
+		return fmt.Errorf("invalid origin %q", origin)
+	}
+	prefix := to.Scheme + "://" + to.Host + "/"
+	rows, err := db.db.QueryContext(ctx, `SELECT source_id, source_url, cover_url FROM entries
+		WHERE source = ? AND source_url <> '' AND substr(source_url, 1, length(?)) <> ?`, source, prefix, prefix)
+	if err != nil {
+		return err
+	}
+	type move struct{ id, sourceURL, coverURL string }
+	var moves []move
+	for rows.Next() {
+		var m move
+		if err := rows.Scan(&m.id, &m.sourceURL, &m.coverURL); err != nil {
+			rows.Close()
+			return err
+		}
+		from, err := url.Parse(m.sourceURL)
+		if err != nil {
+			continue
+		}
+		if cover, err := url.Parse(m.coverURL); err == nil && cover.Scheme == from.Scheme && strings.EqualFold(cover.Host, from.Host) {
+			cover.Scheme, cover.Host = to.Scheme, to.Host
+			m.coverURL = cover.String()
+		}
+		from.Scheme, from.Host = to.Scheme, to.Host
+		m.sourceURL = from.String()
+		moves = append(moves, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(moves) == 0 {
+		return err
+	}
+	tx, err := db.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, m := range moves {
+		if _, err := tx.ExecContext(ctx, "UPDATE entries SET source_url = ?, cover_url = ? WHERE source = ? AND source_id = ?",
+			m.sourceURL, m.coverURL, source, m.id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func scanEntry(row interface{ Scan(...any) error }) (catalog.Entry, error) {

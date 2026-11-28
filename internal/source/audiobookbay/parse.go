@@ -21,9 +21,11 @@ var (
 	fileSize = regexp.MustCompile(`(?i)([0-9]+(?:\.[0-9]+)?)\s*(KB|MB|GB|TB)s?\b`)
 )
 
-// sourceID returns the slug of a canonical /abss/<slug>/ detail URL.
+// sourceID returns the slug of a /abss/<slug>/ detail URL on any host. Mirrors
+// often link to another mirror's address; the slug alone names the book, and
+// Yorkie reads it back from the configured mirror.
 func (p *Provider) sourceID(u *url.URL) string {
-	if u == nil || u.Scheme != p.base.Scheme || !strings.EqualFold(u.Host, p.base.Host) {
+	if u == nil {
 		return ""
 	}
 	match := slug.FindStringSubmatch(u.EscapedPath())
@@ -165,7 +167,9 @@ func torrentRows(post *goquery.Selection) map[string]string {
 	return rows
 }
 
-// torrentLink returns the detail page's same-origin torrent link and expected infohash.
+// torrentLink returns the detail page's torrent link, moved onto the
+// configured mirror so the login cookie never leaves it, and the expected
+// infohash.
 func (p *Provider) torrentLink(doc *goquery.Document, from *url.URL) (*url.URL, string, error) {
 	if err := recognized(doc); err != nil {
 		return nil, "", err
@@ -177,10 +181,12 @@ func (p *Provider) torrentLink(doc *goquery.Document, from *url.URL) (*url.URL, 
 	}
 	href, ok := post.Find(`a[href*="downld"]`).First().Attr("href")
 	u, err := from.Parse(href)
-	if !ok || err != nil || u.Scheme != p.base.Scheme || !strings.EqualFold(u.Host, p.base.Host) || !strings.HasPrefix(u.Path, "/downld") {
+	if !ok || err != nil || !strings.HasPrefix(u.Path, "/downld") {
 		return nil, "", errors.New("AudioBookBay detail page has no torrent link")
 	}
-	return u, hash, nil
+	link := *p.base
+	link.Path, link.RawPath, link.RawQuery = u.Path, u.RawPath, u.RawQuery
+	return &link, hash, nil
 }
 
 func imageURL(from *url.URL, img *goquery.Selection) string {

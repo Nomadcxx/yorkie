@@ -131,6 +131,48 @@ func TestDiscoveryDetailsAndTorrent(t *testing.T) {
 	}
 }
 
+// A mirror whose pages still link to the address it replaced keeps working:
+// entries come from the slug, and the torrent comes from the configured mirror.
+func TestMirrorLinkingToAnotherAddress(t *testing.T) {
+	const dead = "https://dead-mirror.example"
+	hash := fmt.Sprintf("%x", sha1.Sum([]byte(info)))
+	var torrents atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/" && r.URL.Query().Get("s") == "french":
+			fmt.Fprint(w, strings.ReplaceAll(fixture(t, "listing.html", dead), `href="/abss/`, `href="`+dead+`/abss/`))
+		case r.URL.Path == "/abss/"+frenchID+"/":
+			page := strings.ReplaceAll(fixture(t, "detail.html", dead), fixtureSum, hash)
+			fmt.Fprint(w, strings.ReplaceAll(page, "href='/downld0", "href='"+dead+"/downld0"))
+		case r.URL.Path == "/downld0" && r.URL.Query().Get("downfs") == "94The_French_Revolution":
+			torrents.Add(1)
+			fmt.Fprint(w, torrent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	provider, err := New(server.URL, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.Pace(0)
+	ctx := context.Background()
+	found, err := provider.Search(ctx, "french")
+	if err != nil || len(found) != 2 {
+		t.Fatalf("search = %v, %v", found, err)
+	}
+	i := slices.IndexFunc(found, func(e catalog.Entry) bool { return e.SourceID == frenchID })
+	if i < 0 || found[i].SourceURL != server.URL+"/abss/"+frenchID+"/" {
+		t.Fatalf("entry does not point at the configured mirror: %+v", found)
+	}
+	got, err := provider.Artifact(ctx, found[i])
+	if err != nil || got.InfoHash != hash || torrents.Load() != 1 {
+		t.Fatalf("artifact = %+v, %v (torrent requests %d)", got, err, torrents.Load())
+	}
+}
+
 // Every Yorkie category has AudioBookBay types; Action & Adventure reads two
 // and merges them.
 func TestCategoryTypes(t *testing.T) {
