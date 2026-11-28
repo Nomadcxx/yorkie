@@ -96,7 +96,7 @@ type Service struct {
 	lastItems [][]Item
 	observed  []time.Time
 	saved     []savedSnapshot
-	confirmed map[string]string
+	confirmed map[string]libraryMatch
 }
 
 // savedSnapshot is the last write per backend; an unchanged queue is only
@@ -107,6 +107,15 @@ type savedSnapshot struct {
 }
 
 const resaveAfter = time.Minute
+
+// ponytail: reuse a successful match for five minutes. Use an indexed path
+// lookup if full library scans get expensive.
+const libraryRecheckAfter = 5 * time.Minute
+
+type libraryMatch struct {
+	id        string
+	checkedAt time.Time
+}
 
 func New(abs *audiobookshelf.Client, pathRoot string, backends ...Backend) *Service {
 	return &Service{abs: abs, pathRoot: pathRoot, backends: backends, lastItems: make([][]Item, len(backends)), observed: make([]time.Time, len(backends)), saved: make([]savedSnapshot, len(backends))}
@@ -162,6 +171,10 @@ func (s *Service) load(ctx context.Context, b Backend) ([]Item, time.Time) {
 }
 
 func (s *Service) Refresh(ctx context.Context) Snapshot {
+	return s.refreshAt(ctx, time.Now())
+}
+
+func (s *Service) refreshAt(ctx context.Context, now time.Time) Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -179,7 +192,7 @@ func (s *Service) Refresh(ctx context.Context) Snapshot {
 
 	var paths []string
 	mapped := make(map[int]string)
-	confirmed := make(map[string]string)
+	confirmed := make(map[string]libraryMatch)
 	for i, backend := range s.backends {
 		if results[i].err != nil {
 			out.BackendError[backend.Name] = results[i].err.Error()
@@ -204,15 +217,16 @@ func (s *Service) Refresh(ctx context.Context) Snapshot {
 			item.Error, item.Category = truncate(cleanText(item.Error), 300), cleanText(item.Category)
 			if item.Complete {
 				p := mappedPath(item.FinalPath, backend.PathRoot, s.pathRoot)
+				match := s.confirmed[p]
 				switch {
 				case s.abs == nil:
 					item.LibraryStatus = LibraryDisabled
 				case p == "":
 					item.LibraryStatus = LibraryUnverified
 					out.LibraryError = "completed path missing or outside the configured mount"
-				case s.confirmed[p] != "":
-					item.LibraryStatus, item.LibraryItemID = LibraryAvailable, s.confirmed[p]
-					confirmed[p] = item.LibraryItemID
+				case match.id != "" && now.Sub(match.checkedAt) < libraryRecheckAfter:
+					item.LibraryStatus, item.LibraryItemID = LibraryAvailable, match.id
+					confirmed[p] = match
 				default:
 					item.LibraryStatus = LibraryPending
 					mapped[len(out.Items)] = p
@@ -232,7 +246,7 @@ func (s *Service) Refresh(ctx context.Context) Snapshot {
 		for i, p := range mapped {
 			if id := matches[p]; id != "" {
 				out.Items[i].LibraryStatus, out.Items[i].LibraryItemID = LibraryAvailable, id
-				confirmed[p] = id
+				confirmed[p] = libraryMatch{id: id, checkedAt: now}
 			} else if err != nil {
 				out.Items[i].LibraryStatus = LibraryUnverified
 			}

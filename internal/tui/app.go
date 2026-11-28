@@ -63,6 +63,7 @@ type App struct {
 
 	polling        bool
 	pollGeneration int
+	queueScope     int
 	toast          string
 	toastID        int
 }
@@ -280,7 +281,9 @@ func (m App) update(msg tea.Msg) (App, tea.Cmd) {
 	case submittedMsg:
 		return m.submitted(msg)
 	case queueMsg:
-		return m.queueUpdated(msg.snapshot)
+		if msg.scope == m.queueScope {
+			return m.queueUpdated(msg.snapshot)
+		}
 	case queueTickMsg:
 		if msg.generation == m.pollGeneration {
 			return m.poll()
@@ -511,13 +514,29 @@ func (m App) applied(cfg *config.Config) (App, tea.Cmd) {
 	if out.Rebuild == nil {
 		out.Rebuild = m.svc.Rebuild
 	}
+	queueChanged := false
+	for _, name := range []string{"qbittorrent", "sabnzbd", "audiobookshelf"} {
+		if serviceSnapshot(m.config, name) != serviceSnapshot(cfg, name) {
+			queueChanged = true
+			break
+		}
+	}
 	m.svc = out
 	m.config = cfg
 	m.settings.welcome = ""
 	// Sources carry their own colours, and the bound keys may have moved.
 	m.pal = themePalette(cfg, out.Sources)
 	m.keys = newBindings(cfg.Keys)
-	return m.notify("Settings saved")
+	m, toast := m.notify("Settings saved")
+	if queueChanged {
+		m.queueScope++
+		m.pollGeneration++
+		m.polling = false
+		m.downloads = downloadsModel{backend: m.downloads.backend, state: m.downloads.state}
+		m, poll := m.poll()
+		return m, tea.Batch(toast, poll)
+	}
+	return m, toast
 }
 
 // show switches to screen and starts what it needs.

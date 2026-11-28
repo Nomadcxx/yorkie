@@ -35,7 +35,10 @@ type downloadsModel struct {
 	confirm, target string
 }
 
-type queueMsg struct{ snapshot queue.Snapshot }
+type queueMsg struct {
+	snapshot queue.Snapshot
+	scope    int
+}
 type queueTickMsg struct{ generation int }
 type controlMsg struct {
 	action, title string
@@ -59,8 +62,8 @@ func (m App) poll() (App, tea.Cmd) {
 		return m, nil
 	}
 	m.polling = true
-	ctx, svc := m.ctx, m.svc.Queue
-	return m, func() tea.Msg { return queueMsg{svc.Refresh(ctx)} }
+	ctx, svc, scope := m.ctx, m.svc.Queue, m.queueScope
+	return m, func() tea.Msg { return queueMsg{snapshot: svc.Refresh(ctx), scope: scope} }
 }
 
 func (m App) queueUpdated(s queue.Snapshot) (App, tea.Cmd) {

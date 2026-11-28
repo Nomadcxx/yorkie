@@ -10,6 +10,7 @@ import (
 
 	"github.com/Nomadcxx/yorkie/internal/catalog"
 	"github.com/Nomadcxx/yorkie/internal/config"
+	"github.com/Nomadcxx/yorkie/internal/queue"
 )
 
 // pumpApp drives the app with one message and feeds back what its command
@@ -330,6 +331,30 @@ func TestSaveRebuildsServices(t *testing.T) {
 	}
 	if !strings.Contains(a.View().Content, "Settings saved") {
 		t.Fatalf("no saved toast:\n%s", a.View().Content)
+	}
+}
+
+func TestDownloaderChangeDiscardsOldQueue(t *testing.T) {
+	cfg := config.Default()
+	cfg.QBittorrentURL = "http://old.example.invalid"
+	offline := &fakeQueue{snapshot: queue.Snapshot{BackendError: map[string]string{"qbittorrent": "offline"}}}
+	app := NewApp(cfg, true).WithServices(context.Background(), Services{
+		Queue: &fakeQueue{snapshot: snapshot()},
+		Rebuild: func(context.Context, *config.Config) (Services, error) {
+			return Services{Queue: offline}, nil
+		},
+	})
+	app.downloads.apply(snapshot())
+	app, oldPoll := app.poll()
+	next := *cfg
+	next.QBittorrentURL = "http://new.example.invalid"
+	app, cmd := app.applied(&next)
+	app, _ = app.update(oldPoll())
+	for _, msg := range collect(cmd) {
+		app, _ = app.update(msg)
+	}
+	if len(app.downloads.snapshot.Items) != 0 || app.downloads.snapshot.BackendError["qbittorrent"] != "offline" {
+		t.Fatalf("queue after changing endpoints: %+v", app.downloads.snapshot)
 	}
 }
 
