@@ -4,12 +4,40 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
+	"syscall"
 	"time"
 
 	"github.com/Nomadcxx/yorkie/internal/catalog"
 )
 
-var ErrAlreadyReserved = errors.New("download already reserved")
+var (
+	ErrAlreadyReserved      = errors.New("download already reserved")
+	ErrSubmissionInProgress = errors.New("submission in progress")
+)
+
+// LockSubmissions takes a shared lock for submitting or an exclusive lock
+// for manual release. Closing the returned file releases the lock.
+func (db *DB) LockSubmissions(exclusive bool) (*os.File, error) {
+	file, err := os.OpenFile(db.path+".submissions.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, err
+	}
+	// ponytail: one lock per database, so manual release waits for every
+	// submission in that profile. Scope locks to entry IDs if this gets in the way.
+	mode := syscall.LOCK_SH
+	if exclusive {
+		mode = syscall.LOCK_EX
+	}
+	if err := syscall.Flock(int(file.Fd()), mode|syscall.LOCK_NB); err != nil {
+		file.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, ErrSubmissionInProgress
+		}
+		return nil, err
+	}
+	return file, nil
+}
 
 type Submission struct {
 	Backend, Category, ExpectedRemoteID, RemoteID, Scope string

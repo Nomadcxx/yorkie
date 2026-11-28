@@ -194,6 +194,15 @@ func release(ctx context.Context, svc Services, key string, stdout io.Writer) er
 	if !ok {
 		return errors.New("entry must be SOURCE:ID")
 	}
+	lock, err := svc.DB.LockSubmissions(true)
+	if errors.Is(err, store.ErrSubmissionInProgress) {
+		return errors.New("submission in progress; try release after it finishes")
+	}
+	if err != nil {
+		return errors.New("could not lock submission state")
+	}
+	defer lock.Close()
+
 	submission, err := svc.DB.Submission(ctx, id)
 	if err != nil {
 		return errors.New("entry has no submission")

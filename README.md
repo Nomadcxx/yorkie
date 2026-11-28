@@ -195,8 +195,8 @@ backend listed there as stale: its jobs are the last ones Yorkie saw, at
   twice.
 - When Yorkie cannot tell whether a submission landed, it keeps the entry
   reserved and `yorkie doctor` lists it. Check the downloader, then clear it
-  with `yorkie release --yes SOURCE:ID`. Yorkie never retries a submission on
-  its own.
+  with `yorkie release --yes SOURCE:ID` once active submissions have finished.
+  Yorkie never retries a submission on its own.
 - Yorkie hands archive passwords to SABnzbd and never stores or prints them.
 - Live tests run only when you opt in. See [docs/testing.md](docs/testing.md).
 

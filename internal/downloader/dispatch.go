@@ -43,6 +43,15 @@ func NewDispatcher(db *store.DB, torrent, nzb Target, sources ...Resolver) *Disp
 
 // Submit is invoked after the caller has obtained explicit confirmation.
 func (d *Dispatcher) Submit(ctx context.Context, id catalog.Identity) (Receipt, error) {
+	lock, err := d.db.LockSubmissions(false)
+	if errors.Is(err, store.ErrSubmissionInProgress) {
+		return Receipt{}, errors.New("manual release in progress; try again after it finishes")
+	}
+	if err != nil {
+		return Receipt{}, errors.New("could not lock submission state")
+	}
+	defer lock.Close()
+
 	entry, err := d.db.Entry(ctx, id)
 	if err != nil {
 		return Receipt{}, errors.New("catalog entry was not found")

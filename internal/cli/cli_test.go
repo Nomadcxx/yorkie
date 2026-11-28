@@ -1,10 +1,15 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -47,6 +52,85 @@ func (b *fakeBackend) Pause(_ context.Context, id string) error {
 	return nil
 }
 func (*fakeBackend) Resume(context.Context, string) error { return nil }
+
+type waitingBackend struct{}
+
+func (waitingBackend) Add(context.Context, artifact.Artifact) (string, error) {
+	fmt.Fprintln(os.Stdout, "submitting")
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	return "", errors.New("lost response")
+}
+
+func TestReleaseWaitsForSubmissionProcess(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	const childPath = "YORKIE_TEST_SUBMISSION_DB"
+	id := catalog.Identity{Source: "bay", SourceID: "book"}
+	if path := os.Getenv(childPath); path != "" {
+		db, err := store.Open(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		target := downloader.Target{Name: "qbittorrent", Category: "AUDIOBOOK", Client: waitingBackend{}}
+		svc := downloader.NewDispatcher(db, target, downloader.Target{}, fakeSource{})
+		if _, err := svc.Submit(ctx, id); !errors.Is(err, downloader.ErrPending) {
+			t.Fatalf("submission result: %v", err)
+		}
+		return
+	}
+
+	path := filepath.Join(t.TempDir(), "yorkie.db")
+	db, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.UpsertSummary(ctx, catalog.Entry{Identity: id, Kind: catalog.KindTorrent, Title: "Book"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestReleaseWaitsForSubmissionProcess$")
+	child.Env = append(os.Environ(), childPath+"="+path)
+	child.Stderr = os.Stderr
+	input, err := child.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	output, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if child.ProcessState == nil {
+			_ = child.Process.Kill()
+			_ = child.Wait()
+		}
+	}()
+	scanner := bufio.NewScanner(output)
+	if !scanner.Scan() || scanner.Text() != "submitting" {
+		t.Fatalf("child did not start the submission: %q", scanner.Text())
+	}
+
+	svc := Services{DB: db}
+	args := []string{"release", "--yes", id.Key()}
+	var stderr bytes.Buffer
+	if got := Run(ctx, args, svc, io.Discard, &stderr); got != 1 || !strings.Contains(stderr.String(), "submission in progress") {
+		t.Fatalf("release during submission = %d, %q", got, stderr.String())
+	}
+	if err := child.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = child.Wait() // the process exited before recording an outcome
+	stderr.Reset()
+	if got := Run(ctx, args, svc, io.Discard, &stderr); got != 0 {
+		t.Fatalf("release after submission process exited = %d, %q", got, stderr.String())
+	}
+}
 
 func TestCommands(t *testing.T) {
 	ctx := context.Background()

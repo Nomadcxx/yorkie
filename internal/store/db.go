@@ -22,7 +22,8 @@ var statusSchema string
 var listingsSchema string
 
 type DB struct {
-	db *sql.DB
+	db   *sql.DB
+	path string
 }
 
 func Open(ctx context.Context, path string) (*DB, error) {
@@ -49,7 +50,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("initialize Yorkie database: %w", err)
 	}
-	return &DB{db: db}, nil
+	return &DB{db: db, path: path}, nil
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
