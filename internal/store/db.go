@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
+	"syscall"
 
 	_ "modernc.org/sqlite"
 )
@@ -31,7 +34,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := protectDatabase(path); err != nil {
 		return nil, err
 	}
 	dsn := url.URL{
@@ -51,6 +54,62 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		return nil, fmt.Errorf("initialize Yorkie database: %w", err)
 	}
 	return &DB{db: db, path: path}, nil
+}
+
+// ponytail: serialize the initial file creation in this process. Use a
+// per-path lock if concurrent opens of multiple profiles become contended.
+// Close the new file before SQLite can lock it in
+// another goroutine. Opening and closing an existing database through a
+// separate descriptor could reset SQLite's process-associated POSIX locks.
+var databaseCreation sync.Mutex
+
+func protectDatabase(path string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !ownedByUser(info) || info.Mode().Perm()&0022 != 0 {
+		return fmt.Errorf("%s must be owned and writable only by the current user", dir)
+	}
+	databaseCreation.Lock()
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err == nil {
+		err = f.Close()
+	} else if errors.Is(err, os.ErrExist) {
+		err = nil
+	}
+	databaseCreation.Unlock()
+	if err != nil {
+		return err
+	}
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		if err := protectDatabaseFile(path + suffix); err != nil && (suffix == "" || !errors.Is(err, os.ErrNotExist)) {
+			return fmt.Errorf("protect Yorkie database file %s: %w", path+suffix, err)
+		}
+	}
+	return nil
+}
+
+func protectDatabaseFile(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || !ownedByUser(info) {
+		return errors.New("expected a regular file owned by the current user")
+	}
+	if info.Mode().Perm()&0077 != 0 {
+		return os.Chmod(path, 0600)
+	}
+	return nil
+}
+
+func ownedByUser(info os.FileInfo) bool {
+	return info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid())
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

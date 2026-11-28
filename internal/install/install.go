@@ -88,10 +88,11 @@ func CreateDirs(config, data, cache string) error {
 	if err := os.Chmod(config, 0o700); err != nil {
 		return fmt.Errorf("protect %s: %w", config, err)
 	}
-	for _, dir := range []string{data, cache} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("create %s: %w", dir, err)
-		}
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		return fmt.Errorf("create %s: %w", data, err)
+	}
+	if err := os.MkdirAll(cache, 0o755); err != nil {
+		return fmt.Errorf("create %s: %w", cache, err)
 	}
 	return nil
 }

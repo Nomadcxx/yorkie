@@ -535,7 +535,7 @@ func (s settingsModel) testTarget(target string, svc Services) (settingsModel, t
 // passing test. The question leads so it survives a narrow terminal.
 func (s settingsModel) save(svc Services) (settingsModel, tea.Cmd) {
 	s.err = ""
-	if err := s.draft.Validate(); err != nil {
+	if err := s.draft.ValidateForSave(); err != nil {
 		s.err = err.Error()
 		return s, nil
 	}

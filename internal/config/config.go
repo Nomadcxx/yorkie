@@ -118,7 +118,7 @@ func Load(p string) (*Config, error) {
 		}
 		if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
 			if env := filepath.Join(filepath.Dir(p), ".env"); isRegular(env) {
-				return Migrate(env, p)
+				return MigrateDefault(p)
 			}
 		}
 	}

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -10,6 +11,38 @@ import (
 
 	"github.com/Nomadcxx/yorkie/internal/catalog"
 )
+
+func TestOpenProtectsHistoryAndSidecars(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old-data", "yorkie.db")
+	if err := os.Mkdir(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		info, err := os.Stat(path + suffix)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Errorf("new database%s should have mode 0600: %v, %v", suffix, info, err)
+		}
+		if err := os.Chmod(path+suffix, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		info, err := os.Stat(path + suffix)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Errorf("existing database%s should have mode 0600: %v, %v", suffix, info, err)
+		}
+	}
+}
 
 func TestEntryAndSubmissionSurviveRestart(t *testing.T) {
 	ctx := context.Background()

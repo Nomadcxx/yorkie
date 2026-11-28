@@ -239,7 +239,16 @@ func defaultKeys() Keys {
 	}
 }
 
-// Validate checks every rule of the file format. Errors name the offending
+// ValidateForSave applies the requirements for new settings. Older configs
+// with an enabled abook.link and no login can still open in Setup for repair.
+func (c *Config) ValidateForSave() error {
+	if c.AbookURL != "" && (c.AbookUsername == "" || c.AbookPassword == "") {
+		return errors.New("sources.abooklink requires both username and password when enabled")
+	}
+	return c.Validate()
+}
+
+// Validate checks the rules for reading the file format. Errors name the offending
 // dotted key, never a value.
 func (c *Config) Validate() error {
 	for _, e := range []struct{ key, value string }{

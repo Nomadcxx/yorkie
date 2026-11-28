@@ -35,6 +35,7 @@ func TestSaveRoundTrip(t *testing.T) {
 
 	c := testConfig(dir)
 	c.AbookURL = "https://abook.link/book/"
+	c.AbookUsername, c.AbookPassword = "reader", "fixture-password"
 	c.BayURL = "https://audiobookbay.lu/"
 	c.BayUsername = "reader"
 	c.BayPassword = `p"a\ss#$'ü  `
@@ -90,6 +91,30 @@ func TestSaveRoundTrip(t *testing.T) {
 	got.Exists = false
 	if !reflect.DeepEqual(got, c) {
 		t.Error("loaded config differs from the saved one")
+	}
+}
+
+func TestSaveRequiresCredentialsForEnabledAbookLink(t *testing.T) {
+	dir := t.TempDir()
+	testEnv(t, dir)
+	c := testConfig(dir)
+	if err := os.MkdirAll(filepath.Dir(c.Path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	old := []byte("[sources.abooklink]\nurl = \"https://abook.link\"\n")
+	if err := os.WriteFile(c.Path, old, 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(c.Path)
+	if err != nil {
+		t.Fatalf("older config needs to open for repair: %v", err)
+	}
+	if err := Save(c); err == nil || !strings.Contains(err.Error(), "sources.abooklink requires") {
+		t.Fatalf("saving incomplete abook.link settings: %v", err)
+	}
+	got, err := os.ReadFile(c.Path)
+	if err != nil || !bytes.Equal(got, old) {
+		t.Fatalf("the old config changed: %v", err)
 	}
 }
 

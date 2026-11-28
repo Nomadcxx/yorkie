@@ -73,7 +73,7 @@ func TestMigrateKeepsSourceNames(t *testing.T) {
 	}
 
 	target := filepath.Join(dir, "config.toml")
-	cfg, err := Migrate(envPath, target)
+	cfg, err := MigrateDefault(target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,14 @@ func TestDefaultEnvIsMigratedOnce(t *testing.T) {
 func TestMigrateLeavesExplicitSourceAlone(t *testing.T) {
 	dir := t.TempDir()
 	testEnv(t, dir)
-	envPath := filepath.Join(dir, "OLD.env")
+	target, err := DefaultPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		t.Fatal(err)
+	}
+	envPath := filepath.Join(filepath.Dir(target), ".env")
 	if err := os.WriteFile(envPath, []byte(envFixture), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +251,6 @@ func TestMigrateLeavesExplicitSourceAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	target := filepath.Join(dir, "config.toml")
 	cfg, err := Migrate(envPath, target)
 	if err != nil {
 		t.Fatal(err)
@@ -269,7 +275,7 @@ func TestMigrateLeavesExplicitSourceAlone(t *testing.T) {
 	if !info.ModTime().Equal(stamp) {
 		t.Error("Migrate touched the modification time of an explicitly passed file")
 	}
-	if len(migratedSources(t, dir)) != 0 {
+	if len(migratedSources(t, filepath.Dir(target))) != 0 {
 		t.Error("Migrate renamed an explicitly passed file")
 	}
 }

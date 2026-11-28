@@ -45,6 +45,10 @@ func happySteps(r *recorder, home string) steps {
 			r.add("create-dirs")
 			return nil
 		},
+		migrateConfig: func(string) error {
+			r.add("migrate-config")
+			return nil
+		},
 		uninstall: func(binary string, removeConfig, removeData, removeCache bool, config, data, cache string) error {
 			r.add("uninstall")
 			return nil
@@ -191,7 +195,7 @@ func TestInstallRunsTasksInOrder(t *testing.T) {
 	r.calls = nil
 	startInstall(t, m)
 
-	want := []string{"detect", "find-existing", "build", "install-binary", "create-dirs", "run", "lookup"}
+	want := []string{"detect", "find-existing", "build", "install-binary", "create-dirs", "migrate-config", "lookup"}
 	if !slices.Equal(r.calls, want) {
 		t.Errorf("task calls %v, want %v", r.calls, want)
 	}

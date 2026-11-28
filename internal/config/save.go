@@ -38,6 +38,10 @@ var saveTemplate = template.Must(template.New("config.toml").Funcs(template.Func
 // <path>.bak, the one fileError promises. An empty Path uses DefaultPath, as
 // Load does. Errors name the path, never a value.
 func Save(c *Config) error {
+	return save(c, true)
+}
+
+func save(c *Config, validateCredentials bool) error {
 	p := c.Path
 	if p == "" {
 		var err error
@@ -55,7 +59,11 @@ func Save(c *Config) error {
 	// validates too: a file that holds a URL while the environment supplies
 	// its key is valid, though the file alone is not.
 	c.normalise()
-	if err := c.Validate(); err != nil {
+	validate := c.Validate
+	if validateCredentials {
+		validate = c.ValidateForSave
+	}
+	if err := validate(); err != nil {
 		return fmt.Errorf("%s: %w", p, err)
 	}
 	// Fields the process environment overrides go to the file with the

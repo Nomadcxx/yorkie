@@ -20,7 +20,8 @@ Linux and macOS use the same XDG layout; Yorkie deliberately does not use
 
 The database holds history and the downloaded and seen marks. It stores no
 credentials, cookies or artifact URLs. The cache directory also holds
-`install.log`.
+`install.log`. Yorkie creates the database with mode `0600` and protects
+existing database and SQLite journal files when it opens them.
 
 `config.toml` is written with mode `0600` in a `0700` directory, atomically
 via a temporary file. Each save keeps the previous version at
@@ -37,7 +38,8 @@ yorkie --env-file PATH …    # run from a legacy .env file (the file is never w
 ## Sources
 
 `[sources.abooklink]` and `[sources.audiobookbay]` hold the two built-in
-scraped sources. Both are optional, but searches use whatever is configured.
+sources. Searches use whichever sources you configure. Set both a username
+and password when you enable abook.link.
 
 | Key | Type | Default | Example | Notes |
 | --- | --- | --- | --- | --- |
@@ -209,9 +211,8 @@ yorkie --env-file OLD.env migrate-env
 This requires `--env-file` and refuses `--config`. It writes the default
 `config.toml` and refuses to overwrite an existing one. A file you pass
 explicitly is left in place: its bytes, mode and modification time stay as
-they were. Only the `.env` in the configuration directory that Yorkie
-converts by itself on first run is made private (`0600`) and renamed
-`.env.migrated-<timestamp>`, so it cannot migrate a second time. Only values
+they were. During first-run or installer migration, Yorkie makes the default
+`.env` private (`0600`) and renames it to `.env.migrated-<timestamp>`. Only values
 read from the file are converted; values coming from the process environment
 are not saved. Migration errors name the key or line at fault, never the
 value.

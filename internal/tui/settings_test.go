@@ -520,6 +520,7 @@ func TestSavePromptWraps(t *testing.T) {
 	svc := Services{Save: func(*config.Config) error { return nil }}
 	s := newSettings(config.Default())
 	s.draft.AbookURL = "https://abook.link/book/"
+	s.draft.AbookUsername, s.draft.AbookPassword = "example", "fixture-password"
 	s.draft.BayURL = "https://audiobookbay.lu/"
 	s.draft.QBittorrentURL = "http://localhost:8085"
 	s.draft.SABnzbdURL = "http://localhost:9999"

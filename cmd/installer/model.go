@@ -69,6 +69,7 @@ type steps struct {
 	build         func(ctx context.Context, repo, out, version string) error
 	installBinary func(src, dest string) error
 	createDirs    func(config, data, cache string) error
+	migrateConfig func(path string) error
 	uninstall     func(binary string, removeConfig, removeData, removeCache bool, config, data, cache string) error
 	run           func(ctx context.Context, name string, args ...string) ([]byte, error)
 	lookup        func(name string) (string, error)
@@ -696,7 +697,7 @@ func runStep(s steps, index int, in stepInput) stepMsg {
 			msg.skip, msg.detail = true, "already migrated"
 			break
 		}
-		if _, err := s.run(in.ctx, filepath.Join(in.prefix, "yorkie"), "--env-file", env, "migrate-env"); err != nil {
+		if err := s.migrateConfig(toml); err != nil {
 			msg.err = err
 			break
 		}

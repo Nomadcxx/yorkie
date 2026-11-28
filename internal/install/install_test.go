@@ -155,7 +155,7 @@ func TestCreateDirs(t *testing.T) {
 		mode os.FileMode
 	}{
 		{config, 0o700},
-		{data, 0o755},
+		{data, 0o700},
 		{cache, 0o755},
 	} {
 		info, err := os.Stat(tt.path)

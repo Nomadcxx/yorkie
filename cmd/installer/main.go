@@ -116,7 +116,11 @@ func realSteps() steps {
 		build:         install.BuildFromSource,
 		installBinary: install.InstallBinary,
 		createDirs:    install.CreateDirs,
-		uninstall:     install.Uninstall,
+		migrateConfig: func(path string) error {
+			_, err := config.MigrateDefault(path)
+			return err
+		},
+		uninstall: install.Uninstall,
 		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			return exec.CommandContext(ctx, name, args...).Output()
 		},
