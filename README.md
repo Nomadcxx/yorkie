@@ -2,6 +2,10 @@
 
 Audiobook search and download tracking for the terminal, written in Go with the Bubble Tea framework.
 
+<img src="docs/showcase.webp" alt="Yorkie searches for Jules Verne, opens an audiobook with its cover, confirms a qBittorrent submission, and tracks it until Audiobookshelf lists it." width="100%">
+
+The tour uses sample entries and local stand-ins for the services.
+
 ## Quick Links
 
 - [Configuration reference](docs/configuration.md): every table, key, type and default
@@ -11,15 +15,14 @@ Audiobook search and download tracking for the terminal, written in Go with the 
 ## About
 
 Yorkie searches AudioBookBay, abook.link and the Newznab indexers you add,
-all from one screen. Pick a book, confirm, and Yorkie hands it to qBittorrent
-or SABnzbd. It then follows the download through the queue until
-Audiobookshelf lists a playable book.
+all from one screen. Send torrents to qBittorrent and NZBs to SABnzbd.
+With Audiobookshelf configured, Yorkie can also show when a finished
+download appears as a playable book in your library.
 
 You get a TUI for browsing and a CLI for scripts, and both read the same
-config and history. Yorkie downloads nothing on its own: each submission
-waits for your `y`. It remembers what you have opened and downloaded, fills
-missing covers and narrators from Audible, Google Books and Open Library, and
-draws covers inline in Kitty and Ghostty.
+config and history. Confirm each submission with `y` in the TUI or
+`download --yes` in the CLI. Yorkie remembers which entries you opened or
+downloaded and can fill gaps in their metadata.
 
 ## Installation
 
@@ -55,13 +58,17 @@ database or cover cache.
 yorkie setup
 ```
 
-Setup opens the Settings form. Fill in the two scraped sources, your
-indexers, one or both download clients and your Audiobookshelf library. Move
-with `↑` `↓`, open a section with `Enter`, and switch between the section
+Setup opens Settings. Add one source to start searching. AudioBookBay and
+abook.link also support category browsing. Use your abook.link login if you
+enable it. Add the downloader for the format you use and Audiobookshelf if
+you want to track library arrival.
+
+Move with `↑` `↓`, open a section with `Enter`, and switch between the section
 list and the form with `Tab`. Press `t` to test a service and `Ctrl+S` to
-save. Secrets show as `set · N chars`, never as text. A save writes
-`~/.config/yorkie/config.toml`. The same form lives behind `F5` in the TUI,
-and Yorkie opens it for you when it starts with no configuration.
+save. Secrets show as `set · N chars`. Yorkie saves to
+`$XDG_CONFIG_HOME/yorkie/config.toml` (default `~/.config/yorkie/config.toml`).
+Run `yorkie` to open the TUI. It opens Settings if you have no config.
+Press `F5` to return to Settings.
 
 ## Using the TUI
 
@@ -78,7 +85,8 @@ and Yorkie opens it for you when it starts with no configuration.
 | `r` | Refresh results or the queue |
 | `p` / `u` then `y` | Pause / resume the selected download |
 | `b` / `s` | Filter downloads by backend / state |
-| Esc, `q`, Ctrl+C | Back, quit |
+| Esc | Go back or cancel a prompt |
+| `q`, Ctrl+C | Quit. In a text field, use Ctrl+C |
 
 Settings → Keys rebinds the action keys (`/`, `d`, `o`, `c`, `r`, `p`, `u`,
 `b`, `s`, `q`). Navigation keys stay fixed: arrows, `j`/`k`, `g`/`G`, Tab,
@@ -92,10 +100,10 @@ same whatever palette your terminal theme sets. Settings → Theme changes them.
 
 Covers render inline with Kitty graphics in Ghostty and Kitty, outside tmux.
 Elsewhere, and under `NO_COLOR`, details show the cover URL and `c` opens it.
-When an entry lacks a cover, author, narrator or description, Yorkie looks
-the book up on Audible, then Google Books, then Open Library. It fills only
-the missing fields, and only when each word of the matched title appears in
-the entry. The lookup sends the cleaned-up title to those services.
+When an entry lacks a cover, author, narrator or description, Yorkie sends
+the cleaned-up title and any known author to Audible, then Google Books,
+then Open Library until it finds a match. It fills missing fields from
+that match.
 
 ## AudioBookBay mirrors
 
@@ -171,6 +179,9 @@ yorkie pause|resume [--json] BACKEND:ID
 yorkie doctor [--json]
 yorkie --env-file PATH migrate-env
 ```
+
+Run `search` or `latest` first to populate the local history used by
+`details` and `download`. `latest` browses the two built-in sources.
 
 Exit status is 0 on success, 1 on failure and 2 for usage errors.
 `queue --json` reports each backend's error under `backend_errors`. Treat a

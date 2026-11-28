@@ -18,6 +18,21 @@ make race     # race detector, one package at a time
 5. A completed job stays `pending` until Audiobookshelf confirms an exact book or playable track path, then becomes `available`.
 6. No output contains credentials, cookies, the archive password, artifact URLs or storage paths.
 
+## README tour
+
+On Linux, install Python 3, Kitty, Xvfb, ImageMagick, the DejaVu fonts and
+`webpmux` (from libwebp). Then run:
+
+```sh
+make build
+python3 scripts/record-demo.py
+```
+
+The recorder runs Yorkie in an offscreen Kitty window. It uses a temporary
+profile and a loopback server for the sample catalog, qBittorrent and
+Audiobookshelf. It checks the terminal text at each step before writing
+`docs/showcase.webp`. Pass a file path to save a preview elsewhere.
+
 ## Read-only live checks
 
 ```sh
