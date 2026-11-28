@@ -45,6 +45,14 @@ scraped sources. Both are optional, but searches use whatever is configured.
 | `username` | string | empty | `you` | set together with `password` |
 | `password` | string | empty | `your-password` | on AudioBookBay, login is needed only to fetch torrents |
 
+AudioBookBay moves between mirrors. When one dies, put the new address in
+`[sources.audiobookbay] url`, or in Settings → Sources → AudioBookBay mirror.
+A domain (`https://audiobookbay.lu`) and a bare IP address
+(`http://203.0.113.7`) both work. On the next start or save, Yorkie points
+saved results, and the covers the old mirror hosted, at the new address. Pages
+that still link to the old address work too: Yorkie reads every book and
+torrent from the mirror you configured.
+
 ## Indexers
 
 Each Newznab indexer is an `[[indexers]]` block. Add them in Settings →

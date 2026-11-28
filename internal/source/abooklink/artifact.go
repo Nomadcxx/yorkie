@@ -104,4 +104,3 @@ func (p *Provider) thank(ctx context.Context, link string) error {
 		return artifact.ErrResolutionUncertain
 	}
 }
-

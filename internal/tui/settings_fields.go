@@ -117,7 +117,7 @@ var sourcesFields = []settingsField{
 	envField(fieldSecret, "Password", "abooklink", "sources.abooklink.password",
 		func(c *config.Config) string { return c.AbookPassword },
 		func(c *config.Config, v string) { c.AbookPassword = v }),
-	envField(fieldText, "AudioBookBay URL", "audiobookbay", "sources.audiobookbay.url",
+	envField(fieldText, "AudioBookBay mirror", "audiobookbay", "sources.audiobookbay.url",
 		func(c *config.Config) string { return c.BayURL },
 		func(c *config.Config, v string) { c.BayURL = v }),
 	envField(fieldText, "Username", "audiobookbay", "sources.audiobookbay.username",

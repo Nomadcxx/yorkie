@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 
 	terminal "github.com/charmbracelet/x/ansi"
 
@@ -138,6 +139,10 @@ func build(ctx context.Context, cfg *config.Config, db *store.DB) (cli.Services,
 		bay, err := audiobookbay.New(cfg.BayURL, cfg.BayUsername, cfg.BayPassword)
 		if err != nil {
 			return svc, err
+		}
+		// Mirrors come and go; links saved from the last one must follow.
+		if err := db.MoveOrigin(ctx, "audiobookbay", cfg.BayURL); err != nil {
+			return svc, fmt.Errorf("move AudioBookBay links to %s: %w", cfg.BayURL, err)
 		}
 		sources = append(sources, bay)
 	}

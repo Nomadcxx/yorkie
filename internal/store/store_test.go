@@ -153,3 +153,48 @@ func TestQueueSnapshotSavesAfterClockStepsBack(t *testing.T) {
 		t.Fatalf("snapshot = %v %q, want the latest save", got, data)
 	}
 }
+
+// Moving a source to a new mirror rewrites its saved links and the covers it
+// hosted, and leaves other sources and covers hosted elsewhere alone.
+func TestMoveOrigin(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "yorkie.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Unix(1234, 0).UTC()
+	for _, e := range []catalog.Entry{
+		{Identity: catalog.Identity{Source: "audiobookbay", SourceID: "hosted"}, SourceURL: "https://old.example/abss/hosted/", CoverURL: "https://old.example/images/hosted.jpg"},
+		{Identity: catalog.Identity{Source: "audiobookbay", SourceID: "external"}, SourceURL: "https://old.example/abss/external/", CoverURL: "https://covers.example/external.jpg"},
+		{Identity: catalog.Identity{Source: "abooklink", SourceID: "other"}, SourceURL: "https://old.example/topic/other", CoverURL: "https://old.example/other.jpg"},
+	} {
+		e.Kind, e.Title = catalog.KindTorrent, e.SourceID
+		if err := db.UpsertSummary(ctx, e, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.MoveOrigin(ctx, "audiobookbay", "http://10.0.0.5:8080/"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MoveOrigin(ctx, "audiobookbay", "http://10.0.0.5:8080/"); err != nil {
+		t.Fatalf("second move: %v", err)
+	}
+	want := map[string][2]string{
+		"hosted":   {"http://10.0.0.5:8080/abss/hosted/", "http://10.0.0.5:8080/images/hosted.jpg"},
+		"external": {"http://10.0.0.5:8080/abss/external/", "https://covers.example/external.jpg"},
+	}
+	for id, urls := range want {
+		e, err := db.Entry(ctx, catalog.Identity{Source: "audiobookbay", SourceID: id})
+		if err != nil || e.SourceURL != urls[0] || e.CoverURL != urls[1] {
+			t.Errorf("%s = %q, %q, %v; want %q, %q", id, e.SourceURL, e.CoverURL, err, urls[0], urls[1])
+		}
+	}
+	other, err := db.Entry(ctx, catalog.Identity{Source: "abooklink", SourceID: "other"})
+	if err != nil || other.SourceURL != "https://old.example/topic/other" || other.CoverURL != "https://old.example/other.jpg" {
+		t.Errorf("another source moved: %+v, %v", other, err)
+	}
+	if err := db.MoveOrigin(ctx, "audiobookbay", "not a url"); err == nil {
+		t.Error("accepted an origin without a scheme and host")
+	}
+}
