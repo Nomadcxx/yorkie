@@ -5,6 +5,7 @@ package nzbsearch
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -19,8 +20,9 @@ import (
 )
 
 const (
-	NZBKingURL  = "https://www.nzbking.com/"
-	NZBIndexURL = "https://nzbindex.com/"
+	NZBKingURL   = "https://www.nzbking.com/"
+	NZBIndexURL  = "https://nzbindex.com/"
+	BinsearchURL = "https://binsearch.info/"
 )
 
 // ErrNoMatch means no indexer holds exactly one complete post set for the code.
@@ -32,10 +34,10 @@ var (
 )
 
 type Finder struct {
-	king, index *httpx.Client
+	king, index, binsearch *httpx.Client
 }
 
-func New(kingURL, indexURL string) (*Finder, error) {
+func New(kingURL, indexURL, binsearchURL string) (*Finder, error) {
 	king, err := httpx.New(kingURL, nil)
 	if err != nil {
 		return nil, err
@@ -44,16 +46,21 @@ func New(kingURL, indexURL string) (*Finder, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Finder{king: king, index: index}, nil
+	binsearch, err := httpx.New(binsearchURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &Finder{king: king, index: index, binsearch: binsearch}, nil
 }
 
-// Find tries NZBKing, then NZBIndex, and returns validated NZB bytes.
+// Find tries NZBKing, then NZBIndex, then Binsearch, and returns validated
+// NZB bytes.
 func (f *Finder) Find(ctx context.Context, code string) ([]byte, error) {
 	if len(code) < 6 || len(code) > 128 || strings.ContainsFunc(code, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return nil, errors.New("invalid NZB search code")
 	}
 	var failure error
-	for _, find := range []func(context.Context, string) ([]byte, error){f.nzbking, f.nzbindex} {
+	for _, find := range []func(context.Context, string) ([]byte, error){f.nzbking, f.nzbindex, f.binsearchNZB} {
 		data, err := find(ctx, code)
 		if err == nil {
 			return data, nil
@@ -122,6 +129,38 @@ func (f *Finder) nzbindex(ctx context.Context, code string) ([]byte, error) {
 		return nil, ErrNoMatch
 	}
 	return download(ctx, f.index, "/api/download/"+ids[0]+".nzb")
+}
+
+func (f *Finder) binsearchNZB(ctx context.Context, code string) ([]byte, error) {
+	body, err := read(ctx, f.binsearch, "/search?"+url.Values{"q": {code}}.Encode(), 2<<20)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
+	if err != nil {
+		return nil, errors.New("Binsearch returned malformed HTML")
+	}
+	var ids []string
+	doc.Find("tr").Each(func(_ int, row *goquery.Selection) {
+		// The checkbox names the collection; the details link carries the
+		// subject; a "complete" badge marks a collection with every file.
+		id, _ := row.Find(`input[type="checkbox"]`).Attr("name")
+		subject := row.Find(`a[href^="/details/"]`).First().Text()
+		if binsearchCollection(id) && row.Find("span.complete").Length() > 0 && containsToken(subject, code) {
+			ids = append(ids, id)
+		}
+	})
+	if len(ids) != 1 {
+		return nil, ErrNoMatch
+	}
+	return download(ctx, f.binsearch, "/nzb?"+url.Values{ids[0]: {"on"}}.Encode())
+}
+
+// binsearchCollection reports whether id is a Binsearch collection ID: a
+// UUID in base64, the way its result checkboxes are named.
+func binsearchCollection(id string) bool {
+	raw, err := base64.StdEncoding.DecodeString(id)
+	return err == nil && indexID.Match(raw)
 }
 
 func download(ctx context.Context, client *httpx.Client, reference string) ([]byte, error) {

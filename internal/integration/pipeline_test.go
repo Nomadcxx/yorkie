@@ -289,7 +289,7 @@ func (w *world) services(t *testing.T) cli.Services {
 		t.Fatal(err)
 	}
 	bay.Pace(0)
-	finder, err := nzbsearch.New(base+"/king/", base+"/")
+	finder, err := nzbsearch.New(base+"/king/", base+"/", base+"/binsearch/")
 	if err != nil {
 		t.Fatal(err)
 	}

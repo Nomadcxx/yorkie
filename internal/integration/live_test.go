@@ -51,7 +51,7 @@ func TestLiveReadOnly(t *testing.T) {
 		sources = append(sources, bay)
 	}
 	if cfg.AbookEnabled() {
-		finder, err := nzbsearch.New(nzbsearch.NZBKingURL, nzbsearch.NZBIndexURL)
+		finder, err := nzbsearch.New(nzbsearch.NZBKingURL, nzbsearch.NZBIndexURL, nzbsearch.BinsearchURL)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -148,7 +148,7 @@ func build(ctx context.Context, cfg *config.Config, db *store.DB) (cli.Services,
 		sources = append(sources, bay)
 	}
 	if cfg.AbookEnabled() {
-		finder, err := nzbsearch.New(nzbsearch.NZBKingURL, nzbsearch.NZBIndexURL)
+		finder, err := nzbsearch.New(nzbsearch.NZBKingURL, nzbsearch.NZBIndexURL, nzbsearch.BinsearchURL)
 		if err != nil {
 			return svc, err
 		}
