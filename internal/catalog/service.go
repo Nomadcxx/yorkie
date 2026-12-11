@@ -253,7 +253,17 @@ func (s *Service) enrich(ctx context.Context, e Entry) Entry {
 	return e
 }
 
+// PublicError carries text a source wrote itself and vouches is safe to show;
+// never a service's response text.
+type PublicError struct{ Text string }
+
+func (e *PublicError) Error() string { return e.Text }
+
 func SourceFailure(err error) string {
+	var pub *PublicError
+	if errors.As(err, &pub) && pub.Text != "" {
+		return pub.Text
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "timed out"
 	}

@@ -291,3 +291,13 @@ func TestOpenFillsMissingMetadata(t *testing.T) {
 		t.Fatalf("failed lookup: %+v, %v", opened, err)
 	}
 }
+
+func TestSourceFailureShowsPublicText(t *testing.T) {
+	wrapped := errors.Join(errors.New("outer"), &catalog.PublicError{Text: "abook.link key cannot unlock"})
+	if got := catalog.SourceFailure(wrapped); got != "abook.link key cannot unlock" {
+		t.Fatalf("SourceFailure(PublicError) = %q", got)
+	}
+	if got := catalog.SourceFailure(errors.New("secret detail")); got != "source request failed" {
+		t.Fatalf("SourceFailure(ordinary) = %q", got)
+	}
+}
