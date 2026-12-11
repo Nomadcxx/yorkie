@@ -38,14 +38,28 @@ yorkie --env-file PATH …    # run from a legacy .env file (the file is never w
 ## Sources
 
 `[sources.abooklink]` and `[sources.audiobookbay]` hold the two built-in
-sources. Searches use whichever sources you configure. Set both a username
-and password when you enable abook.link.
+sources. Searches use whichever sources you configure.
+
+### abook.link (`[sources.abooklink]`)
+
+Yorkie talks to the abook.link developer API using a "Look up and unlock"
+API key from your forum Security page. Without an API key, abook.link stays
+inactive and the rest of Yorkie runs normally. Older `username` and
+`password` keys under `[sources.abooklink]` are accepted when loading an
+existing file, ignored, and dropped on the next save.
 
 | Key | Type | Default | Example | Notes |
 | --- | --- | --- | --- | --- |
-| `url` | string | empty | `https://abook.link` | absolute http(s) URL; the source stays inactive until it is set |
+| `url` | string | empty | `https://abook.link` | absolute http(s) URL; any path such as `/book/` is ignored |
+| `api_key` | string | empty | `abook_…` | "Look up and unlock" developer key from your forum Security page; must start with `abook_` |
+
+### AudioBookBay (`[sources.audiobookbay]`)
+
+| Key | Type | Default | Example | Notes |
+| --- | --- | --- | --- | --- |
+| `url` | string | empty | `https://audiobookbay.lu` | absolute http(s) URL; the source stays inactive until it is set |
 | `username` | string | empty | `you` | set together with `password` |
-| `password` | string | empty | `your-password` | on AudioBookBay, login is needed only to fetch torrents |
+| `password` | string | empty | `your-password` | needed only to fetch torrents |
 
 AudioBookBay moves between mirrors. When one dies, put the new address in
 `[sources.audiobookbay] url`, or in Settings → Sources → AudioBookBay mirror.
@@ -180,13 +194,16 @@ environment, where they win over the file. Everything else is read from
 
 | Variables | Overrides |
 | --- | --- |
-| `ABOOKLINK_URL`, `ABOOKLINK_USERNAME`, `ABOOKLINK_PASSWORD` | `[sources.abooklink]` |
+| `ABOOKLINK_URL`, `ABOOKLINK_API_KEY` | `[sources.abooklink]` |
 | `AUDIOBOOKBAY_URL`, `AUDIOBOOKBAY_USERNAME`, `AUDIOBOOKBAY_PASSWORD` | `[sources.audiobookbay]` |
 | `QBITTORRENT_URL`, `QBITTORRENT_USERNAME`, `QBITTORRENT_PASSWORD`, `QBITTORRENT_CATEGORY`, `QBITTORRENT_PATH_ROOT` | `[downloaders.qbittorrent]` |
 | `SABNZBD_URL`, `SABNZBD_API_KEY`, `SABNZBD_USERNAME`, `SABNZBD_PASSWORD`, `SABNZBD_CATEGORY`, `SABNZBD_PATH_ROOT` | `[downloaders.sabnzbd]` |
 | `AUDIOBOOKSHELF_URL`, `AUDIOBOOKSHELF_API_KEY`, `AUDIOBOOKSHELF_LIBRARY_ID`, `AUDIOBOOKSHELF_PATH_ROOT` | `[library.audiobookshelf]` |
 | `ALTHUB_URL`, `ALTHUB_API_KEY`, `NZBGEEK_URL`, `NZBGEEK_API_KEY`, `DOGNZB_URL`, `DOGNZB_API_KEY` | the indexer named `althub`, `nzbgeek` or `dognzb`, if present |
 | `YORKIE_COVER_PROTOCOL` | `[display] covers` |
+
+Older `ABOOKLINK_USERNAME` and `ABOOKLINK_PASSWORD` variables are ignored,
+both as environment overrides and when migrating a `.env` file.
 
 The altHUB, NZBgeek and DOGnzb variables only override indexers you already
 have under those names; they do not create them.

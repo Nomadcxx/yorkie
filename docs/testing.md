@@ -9,7 +9,7 @@ make verify   # tests (-p 2), build, vet
 make race     # race detector, one package at a time
 ```
 
-`internal/integration/pipeline_test.go` drives both slices through `cli.Run` against one fake network. The fakes are AudioBookBay with member login, abook.link (SMF), NZBKing, qBittorrent v5, SABnzbd and Audiobookshelf. For each slice it checks that:
+`internal/integration/pipeline_test.go` drives both slices through `cli.Run` against one fake network. The fakes are AudioBookBay with member login, abook.link (developer API), NZBKing, qBittorrent v5, SABnzbd and Audiobookshelf. For each slice it checks that:
 
 1. `latest` returns the entry and `details` gives a description and cover, marking the entry seen.
 2. Discovery and details never thank the topic. The confirmed download thanks it exactly once (abook.link).
@@ -38,6 +38,8 @@ Audiobookshelf. It checks the terminal text at each step before writing
 ```sh
 make live    # YORKIE_LIVE=1, reads ./.env
 ```
+
+Set `ABOOKLINK_URL` and `ABOOKLINK_API_KEY` (a "Look up and unlock" key) to include abook.link; older `ABOOKLINK_USERNAME`/`ABOOKLINK_PASSWORD` entries are ignored.
 
 These checks browse all nine categories on both sources, open one entry's details per source and decode its cover. They then run the downloader and Audiobookshelf checks. They never thank, download or control a job. Backend failures are logged as `BLOCKED` without failing the test.
 

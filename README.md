@@ -59,8 +59,9 @@ yorkie setup
 ```
 
 Setup opens Settings. Add one source to start searching. AudioBookBay and
-abook.link also support category browsing. Use your abook.link login if you
-enable it. Add the downloader for the format you use and Audiobookshelf if
+abook.link also support category browsing. To enable abook.link, create a
+"Look up and unlock" API key on your forum Security page and enter it in
+Settings. Add the downloader for the format you use and Audiobookshelf if
 you want to track library arrival.
 
 Move with `↑` `↓`, open a section with `Enter`, and switch between the section
