@@ -84,7 +84,7 @@ func TestMigrateKeepsSourceNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0600 {
+	if info, err := os.Stat(target); err != nil || (unixModes && info.Mode().Perm() != 0600) {
 		t.Errorf("config.toml mode %v, err %v; want 600", info.Mode().Perm(), err)
 	}
 	fromEnv.Path = target
@@ -99,7 +99,7 @@ func TestMigrateKeepsSourceNames(t *testing.T) {
 	if len(kept) != 1 || len(kept[0].Name()) != len(".env.migrated-")+14 || !strings.HasPrefix(kept[0].Name(), ".env.migrated-20") {
 		t.Fatalf("renamed sources = %v, want one .env.migrated-<14 digits>", kept)
 	}
-	if info, err := kept[0].Info(); err != nil || info.Mode().Perm() != 0600 {
+	if info, err := kept[0].Info(); err != nil || (unixModes && info.Mode().Perm() != 0600) {
 		t.Errorf("renamed source mode %v, err %v; want 600", info.Mode().Perm(), err)
 	}
 }
@@ -209,7 +209,7 @@ func TestDefaultEnvIsMigratedOnce(t *testing.T) {
 	if len(kept) != 1 {
 		t.Fatalf("renamed sources = %v, want exactly one", kept)
 	}
-	if info, err := kept[0].Info(); err != nil || info.Mode().Perm() != 0600 {
+	if info, err := kept[0].Info(); err != nil || (unixModes && info.Mode().Perm() != 0600) {
 		t.Errorf("renamed source mode %v, err %v; want 600", info.Mode().Perm(), err)
 	}
 
@@ -269,7 +269,7 @@ func TestMigrateLeavesExplicitSourceAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0644 {
+	if unixModes && info.Mode().Perm() != 0644 {
 		t.Errorf("explicit file mode = %v, want it left at 644", info.Mode().Perm())
 	}
 	if !info.ModTime().Equal(stamp) {

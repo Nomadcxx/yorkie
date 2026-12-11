@@ -365,6 +365,7 @@ func TestDirs(t *testing.T) {
 		t.Setenv(key, "")
 	}
 	t.Setenv("HOME", "/h")
+	t.Setenv("USERPROFILE", "/h") // the home directory on Windows
 	configDir, dataDir, cacheDir, err = Dirs()
 	if err != nil {
 		t.Fatal(err)
@@ -387,6 +388,7 @@ func TestDirs(t *testing.T) {
 func TestDefaultPathIgnoresLibraryOnDarwin(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("HOME", "/h")
+	t.Setenv("USERPROFILE", "/h") // the home directory on Windows
 	got, err := DefaultPath()
 	if err != nil {
 		t.Fatal(err)
@@ -399,6 +401,7 @@ func TestDefaultPathIgnoresLibraryOnDarwin(t *testing.T) {
 func TestDefaultPathErrorPointsAtConfigFlag(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "") // the home directory on Windows
 	_, err := DefaultPath()
 	if err == nil {
 		t.Fatal("DefaultPath accepted a homeless environment")

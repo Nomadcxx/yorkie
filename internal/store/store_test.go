@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +15,9 @@ import (
 )
 
 func TestOpenProtectsHistoryAndSidecars(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix file modes; the profile folder's access list protects the files")
+	}
 	path := filepath.Join(t.TempDir(), "old-data", "yorkie.db")
 	if err := os.Mkdir(filepath.Dir(path), 0755); err != nil {
 		t.Fatal(err)
@@ -43,6 +47,38 @@ func TestOpenProtectsHistoryAndSidecars(t *testing.T) {
 			t.Errorf("existing database%s should have mode 0600: %v, %v", suffix, info, err)
 		}
 	}
+}
+
+func TestSubmissionLocksShareUntilReleaseNeedsThemAll(t *testing.T) {
+	db, err := Open(context.Background(), filepath.Join(t.TempDir(), "yorkie.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	first, err := db.LockSubmissions(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := db.LockSubmissions(false)
+	if err != nil {
+		t.Fatalf("a second submission should share the lock: %v", err)
+	}
+	if _, err := db.LockSubmissions(true); !errors.Is(err, ErrSubmissionInProgress) {
+		t.Fatalf("release during submissions = %v, want ErrSubmissionInProgress", err)
+	}
+	first.Close()
+	if _, err := db.LockSubmissions(true); !errors.Is(err, ErrSubmissionInProgress) {
+		t.Fatalf("release with one submission left = %v, want ErrSubmissionInProgress", err)
+	}
+	second.Close()
+	release, err := db.LockSubmissions(true)
+	if err != nil {
+		t.Fatalf("release after submissions finished: %v", err)
+	}
+	if _, err := db.LockSubmissions(false); !errors.Is(err, ErrSubmissionInProgress) {
+		t.Fatalf("submission during release = %v, want ErrSubmissionInProgress", err)
+	}
+	release.Close()
 }
 
 func TestEntryAndSubmissionSurviveRestart(t *testing.T) {

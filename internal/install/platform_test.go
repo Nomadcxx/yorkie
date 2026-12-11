@@ -2,9 +2,20 @@ package install
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// native turns a slash path, or a colon-separated PATH of them, into this
+// system's form, so one table runs on Unix and Windows.
+func native(paths string) string {
+	parts := strings.Split(paths, ":")
+	for i, part := range parts {
+		parts[i] = filepath.FromSlash(part)
+	}
+	return strings.Join(parts, string(filepath.ListSeparator))
+}
 
 func TestDetect(t *testing.T) {
 	env := map[string]string{"SHELL": "/usr/bin/fish", "HOME": "/h"}
@@ -33,9 +44,17 @@ func TestDetect(t *testing.T) {
 	}
 }
 
+func TestDetectWindows(t *testing.T) {
+	env := map[string]string{"SHELL": "/usr/bin/zsh", "HOME": `C:\msys\home`, "USERPROFILE": `C:\Users\reader`}
+	p := Detect(func(key string) string { return env[key] }, "windows", "amd64")
+	if p.Shell != "powershell" || p.Home != `C:\Users\reader` {
+		t.Errorf("Detect on Windows = %+v, want PowerShell and the USERPROFILE home", p)
+	}
+}
+
 func TestDefaultPrefix(t *testing.T) {
-	if got := DefaultPrefix(Platform{Home: "/h"}); got != "/h/.local/bin" {
-		t.Errorf("DefaultPrefix = %q, want /h/.local/bin", got)
+	if got, want := DefaultPrefix(Platform{Home: native("/h")}), native("/h/.local/bin"); got != want {
+		t.Errorf("DefaultPrefix = %q, want %q", got, want)
 	}
 }
 
@@ -53,7 +72,7 @@ func TestOnPath(t *testing.T) {
 		{"", "/a::", false}, // an empty PATH entry is the cwd, not a match
 	}
 	for _, tt := range tests {
-		if got := OnPath(tt.dir, tt.pathEnv); got != tt.want {
+		if got := OnPath(native(tt.dir), native(tt.pathEnv)); got != tt.want {
 			t.Errorf("OnPath(%q, %q) = %t, want %t", tt.dir, tt.pathEnv, got, tt.want)
 		}
 	}
@@ -61,17 +80,24 @@ func TestOnPath(t *testing.T) {
 
 func TestPathLine(t *testing.T) {
 	const dir = "/h/.local/bin"
-	tests := []struct{ shell, file, line string }{
-		{"bash", "~/.bashrc", `export PATH="/h/.local/bin:$PATH"`},
-		{"zsh", "~/.zshrc", `export PATH="/h/.local/bin:$PATH"`},
-		{"fish", "~/.config/fish/config.fish", "fish_add_path /h/.local/bin"},
-		{"sh", "~/.profile", `export PATH="/h/.local/bin:$PATH"`},
+	tests := []struct{ shell, hint, line string }{
+		{"bash", "Add this to ~/.bashrc", `export PATH="/h/.local/bin:$PATH"`},
+		{"zsh", "Add this to ~/.zshrc", `export PATH="/h/.local/bin:$PATH"`},
+		{"fish", "Add this to ~/.config/fish/config.fish", "fish_add_path /h/.local/bin"},
+		{"sh", "Add this to ~/.profile", `export PATH="/h/.local/bin:$PATH"`},
 	}
 	for _, tt := range tests {
-		file, line := PathLine(tt.shell, dir)
-		if file != tt.file || line != tt.line {
-			t.Errorf("PathLine(%q) = %q, %q; want %q, %q", tt.shell, file, line, tt.file, tt.line)
+		hint, line := PathLine(tt.shell, dir)
+		if hint != tt.hint || line != tt.line {
+			t.Errorf("PathLine(%q) = %q, %q; want %q, %q", tt.shell, hint, line, tt.hint, tt.line)
 		}
+	}
+	// PowerShell appends to the user PATH, with a quote in the folder doubled
+	// so the command stays one single-quoted string.
+	hint, line := PathLine("powershell", `C:\Users\O'Neil\.local\bin`)
+	want := `[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + 'C:\Users\O''Neil\.local\bin', 'User')`
+	if hint != "Run this in PowerShell, then open a new terminal" || line != want {
+		t.Errorf("PathLine(powershell) = %q, %q; want the PowerShell hint and %q", hint, line, want)
 	}
 }
 
@@ -113,26 +139,26 @@ func TestFindExisting(t *testing.T) {
 }
 
 func TestShadowing(t *testing.T) {
-	const existing, target = "/usr/bin/yorkie", "/h/.local/bin/yorkie"
-	if got := Shadowing(existing, target, "/usr/bin:/h/.local/bin"); got != "/usr/bin/yorkie comes earlier on your PATH and will run instead of /h/.local/bin/yorkie" {
+	existing, target := native("/usr/bin/yorkie"), native("/h/.local/bin/yorkie")
+	if got := Shadowing(existing, target, native("/usr/bin:/h/.local/bin")); got != existing+" comes earlier on your PATH and will run instead of "+target {
 		t.Errorf("older first: got %q", got)
 	}
-	if got := Shadowing(existing, target, "/h/.local/bin:/usr/bin"); got != "/h/.local/bin/yorkie will run instead of the older /usr/bin/yorkie" {
+	if got := Shadowing(existing, target, native("/h/.local/bin:/usr/bin")); got != target+" will run instead of the older "+existing {
 		t.Errorf("new first: got %q", got)
 	}
-	if got := Shadowing(existing, existing, "/usr/bin"); got != "" {
+	if got := Shadowing(existing, existing, native("/usr/bin")); got != "" {
 		t.Errorf("same path: got %q, want no warning", got)
 	}
-	if got := Shadowing("/usr//bin/yorkie", "/usr/bin/./yorkie", "/usr/bin"); got != "" {
+	if got := Shadowing(native("/usr//bin/yorkie"), native("/usr/bin/./yorkie"), native("/usr/bin")); got != "" {
 		t.Errorf("paths equal after cleaning: got %q, want no warning", got)
 	}
-	if got := Shadowing("", target, "/usr/bin:/h/.local/bin"); got != "" {
+	if got := Shadowing("", target, native("/usr/bin:/h/.local/bin")); got != "" {
 		t.Errorf("no existing install: got %q, want no warning", got)
 	}
-	if got := Shadowing(existing, target, "/usr/local/bin"); got != "" {
+	if got := Shadowing(existing, target, native("/usr/local/bin")); got != "" {
 		t.Errorf("neither on PATH: got %q, want no warning", got)
 	}
-	if got := Shadowing(existing, target, "/usr/bin/"); got != "" && !strings.Contains(got, "earlier on your PATH") {
+	if got := Shadowing(existing, target, native("/usr/bin/")); got != "" && !strings.Contains(got, "earlier on your PATH") {
 		t.Errorf("existing dir with a trailing slash: got %q", got)
 	}
 }

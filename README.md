@@ -39,6 +39,20 @@ sudo. The installer lets you pick another folder, creates Yorkie's data
 folders and converts an old `.env` when no `config.toml` exists yet. It then
 prints a PATH line for your shell config and leaves your shell files alone.
 
+### Windows
+
+Open PowerShell as yourself, not as administrator, and run:
+
+```powershell
+irm https://raw.githubusercontent.com/Nomadcxx/yorkie/main/install.ps1 | iex
+```
+
+The script picks the Windows zip for your machine (amd64 or arm64), checks
+its SHA-256 checksum and starts the same installer, which puts `yorkie.exe`
+in `%USERPROFILE%\.local\bin`. If that folder is not on your PATH yet, the
+installer prints a PowerShell command that adds it to your user PATH; run it
+and open a new terminal. Use Windows Terminal for the TUI.
+
 ### Build from Source
 
 ```sh
@@ -160,8 +174,9 @@ One TOML file holds sources, indexers, downloaders, the library, cover mode,
 theme colours and key bindings. Yorkie keeps it in
 `$XDG_CONFIG_HOME/yorkie/config.toml` (or `~/.config/yorkie`), the database
 under `$XDG_DATA_HOME/yorkie` and covers under `$XDG_CACHE_HOME/yorkie`, on
-Linux and macOS alike. The file has mode 600, and each save keeps the
-previous version at `config.toml.bak`. Process environment variables override
+Linux, macOS and Windows alike; on Windows `~` is your user folder. The file
+has mode 600 (on Windows, your user folder's permissions keep it private),
+and each save keeps the previous version at `config.toml.bak`. Process environment variables override
 the file. Yorkie converts an old `.env` on first run, during install, or when
 you run `yorkie --env-file OLD.env migrate-env`.
 [docs/configuration.md](docs/configuration.md) lists every key.

@@ -9,8 +9,9 @@ and the old file is left in place.
 
 ## File locations
 
-Linux and macOS use the same XDG layout; Yorkie deliberately does not use
-`~/Library`. An absolute `XDG_*` variable wins over the fallback.
+Linux, macOS and Windows use the same XDG layout; Yorkie deliberately does
+not use `~/Library` or `%AppData%`. On Windows `~` is your user folder
+(`%USERPROFILE%`). An absolute `XDG_*` variable wins over the fallback.
 
 | Purpose | Path | Fallback |
 | --- | --- | --- |

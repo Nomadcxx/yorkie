@@ -77,6 +77,10 @@ main() {
 	case "$uname_s" in
 	Linux) target_os=linux ;;
 	Darwin) target_os=darwin ;;
+	MINGW* | MSYS* | CYGWIN*)
+		printf 'yorkie: on Windows, run this in PowerShell instead: irm https://raw.githubusercontent.com/%s/main/install.ps1 | iex\n' "$REPO" >&2
+		exit 1
+		;;
 	esac
 	target_arch=""
 	case "$uname_m" in

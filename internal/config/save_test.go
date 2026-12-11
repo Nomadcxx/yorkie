@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -28,6 +29,10 @@ func testEnv(t *testing.T, dir string) {
 	t.Setenv("XDG_CACHE_HOME", dir)
 	clearEnv(t)
 }
+
+// unixModes reports whether file modes mean anything here: Windows keeps only
+// a read-only bit.
+var unixModes = runtime.GOOS != "windows"
 
 func TestSaveRoundTrip(t *testing.T) {
 	dir := t.TempDir()
@@ -58,14 +63,14 @@ func TestSaveRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
+	if unixModes && info.Mode().Perm() != 0600 {
 		t.Fatalf("file mode %v; want 600", info.Mode().Perm())
 	}
 	info, err = os.Stat(filepath.Dir(c.Path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0700 {
+	if unixModes && info.Mode().Perm() != 0700 {
 		t.Fatalf("directory mode %v; want 700", info.Mode().Perm())
 	}
 	data, err := os.ReadFile(c.Path)
@@ -143,7 +148,7 @@ func TestSaveKeepsBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
+	if unixModes && info.Mode().Perm() != 0600 {
 		t.Fatalf("backup mode %v; want 600", info.Mode().Perm())
 	}
 	previous, err := os.ReadFile(bak)
@@ -156,6 +161,9 @@ func TestSaveKeepsBackup(t *testing.T) {
 }
 
 func TestFailedSaveChangesNothing(t *testing.T) {
+	if !unixModes {
+		t.Skip("Windows does not enforce a read-only directory mode")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("running as root")
 	}

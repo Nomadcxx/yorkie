@@ -3,6 +3,7 @@ package tui
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -13,6 +14,9 @@ import (
 )
 
 func TestCoverShortcutReportsDesktopHandlerFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the failing xdg-open stand-in is a shell script")
+	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "xdg-open"), []byte("#!/bin/sh\nexit 3\n"), 0700); err != nil {
 		t.Fatal(err)

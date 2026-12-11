@@ -84,7 +84,7 @@ func postRun(m *installer, stdout, stderr io.Writer) int {
 		recap(stdout, m)
 	}
 	if m.setup {
-		binary := filepath.Join(m.prefix, "yorkie")
+		binary := filepath.Join(m.prefix, install.Binary)
 		if err := m.exec(binary, []string{"yorkie", "setup"}, os.Environ()); err != nil {
 			fmt.Fprintln(stderr, "setup did not start: "+err.Error())
 			return 1
@@ -94,12 +94,12 @@ func postRun(m *installer, stdout, stderr io.Writer) int {
 }
 
 // recap prints plain-text lines a user can select and copy from the
-// terminal: where the binary went, the PATH line with its file, and any
-// shadowing warning.
+// terminal: where the binary went, the PATH line with what to do with it,
+// and any shadowing warning.
 func recap(w io.Writer, m *installer) {
-	fmt.Fprintf(w, "Yorkie installed at %s\n", filepath.Join(m.prefix, "yorkie"))
+	fmt.Fprintf(w, "Yorkie installed at %s\n", filepath.Join(m.prefix, install.Binary))
 	if m.needPath {
-		fmt.Fprintf(w, "Add this to %s:\n%s\n", m.pathFile, m.pathLine)
+		fmt.Fprintf(w, "%s:\n%s\n", m.pathHint, m.pathLine)
 	}
 	if m.shadow != "" {
 		fmt.Fprintln(w, m.shadow)

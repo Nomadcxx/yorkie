@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
-	"syscall"
 
 	_ "modernc.org/sqlite"
 )
@@ -40,9 +40,15 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	if err := protectDatabase(path); err != nil {
 		return nil, err
 	}
+	// SQLite reads a Windows path in a URI as /C:/Users/..., with forward
+	// slashes and a slash before the drive letter.
+	uriPath := filepath.ToSlash(path)
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
 	dsn := url.URL{
 		Scheme: "file",
-		Path:   path,
+		Path:   uriPath,
 		RawQuery: url.Values{
 			"_pragma": {"busy_timeout(5000)", "foreign_keys(1)", "journal_mode(WAL)"},
 			"_txlock": {"immediate"},
@@ -75,7 +81,7 @@ func protectDatabase(path string) error {
 	if err != nil {
 		return err
 	}
-	if !ownedByUser(info) || info.Mode().Perm()&0022 != 0 {
+	if !ownedByUser(info) || info.Mode().Perm()&dirExposed != 0 {
 		return fmt.Errorf("%s must be owned and writable only by the current user", dir)
 	}
 	databaseCreation.Lock()
@@ -105,14 +111,10 @@ func protectDatabaseFile(path string) error {
 	if !info.Mode().IsRegular() || !ownedByUser(info) {
 		return errors.New("expected a regular file owned by the current user")
 	}
-	if info.Mode().Perm()&0077 != 0 {
+	if info.Mode().Perm()&fileExposed != 0 {
 		return os.Chmod(path, 0600)
 	}
 	return nil
-}
-
-func ownedByUser(info os.FileInfo) bool {
-	return info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid())
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

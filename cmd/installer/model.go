@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 
@@ -137,7 +136,7 @@ type stepMsg struct {
 	src      string
 	buildDir string
 	needPath bool
-	pathFile string
+	pathHint string
 	pathLine string
 }
 
@@ -191,7 +190,7 @@ type installer struct {
 	errText       string
 	shadow        string
 	needPath      bool
-	pathFile      string
+	pathHint      string
 	pathLine      string
 	binary        string // what the uninstall will remove
 	binaryOutside bool   // m.binary sits outside home: never touch it
@@ -228,7 +227,7 @@ func newInstaller(s steps, o options) *installer {
 	}
 	m.runCtx, m.cancelRun = context.WithCancel(m.ctx)
 	if m.exec == nil {
-		m.exec = syscall.Exec
+		m.exec = execProcess
 	}
 	if m.seed == 0 {
 		m.seed = time.Now().UnixNano()
@@ -260,7 +259,7 @@ func (m *installer) Init() tea.Cmd {
 		bundled := "source"
 		if m.source == "" {
 			bundled = "unknown"
-			if out, err := run(filepath.Join(m.from, "yorkie"), "--version"); err == nil {
+			if out, err := run(filepath.Join(m.from, install.Binary), "--version"); err == nil {
 				if v := parseBundled(out); v != "" {
 					bundled = v
 				}
@@ -639,7 +638,7 @@ func runStep(s steps, index int, in stepInput) stepMsg {
 			version = "unknown"
 		}
 		msg.detail = msg.existing.Path + " · " + version
-		msg.shadow = install.Shadowing(msg.existing.Path, filepath.Join(in.prefix, "yorkie"), in.pathEnv)
+		msg.shadow = install.Shadowing(msg.existing.Path, filepath.Join(in.prefix, install.Binary), in.pathEnv)
 		if msg.shadow != "" {
 			msg.detail = msg.shadow
 		}
@@ -650,7 +649,7 @@ func runStep(s steps, index int, in stepInput) stepMsg {
 				msg.err = err
 				break
 			}
-			out := filepath.Join(dir, "yorkie")
+			out := filepath.Join(dir, install.Binary)
 			if err := s.build(in.ctx, in.source, out, in.version); err != nil {
 				os.RemoveAll(dir)
 				msg.err = err
@@ -659,14 +658,14 @@ func runStep(s steps, index int, in stepInput) stepMsg {
 			msg.src, msg.buildDir, msg.detail = out, dir, "built from source"
 			break
 		}
-		bundled := filepath.Join(in.from, "yorkie")
+		bundled := filepath.Join(in.from, install.Binary)
 		if _, err := s.stat(bundled); err != nil {
 			msg.err = fmt.Errorf("no yorkie in %s", in.from)
 			break
 		}
 		msg.src, msg.detail = bundled, bundled
 	case 3:
-		dest := filepath.Join(in.prefix, "yorkie")
+		dest := filepath.Join(in.prefix, install.Binary)
 		if err := s.installBinary(in.src, dest); err != nil {
 			msg.err = err
 			break
@@ -678,7 +677,7 @@ func runStep(s steps, index int, in stepInput) stepMsg {
 			break
 		}
 		msg.needPath = true
-		msg.pathFile, msg.pathLine = install.PathLine(in.platform.Shell, in.prefix)
+		msg.pathHint, msg.pathLine = install.PathLine(in.platform.Shell, in.prefix)
 		msg.detail = "add it to your PATH"
 	case 5:
 		if err := s.createDirs(in.dirs.config, in.dirs.data, in.dirs.cache); err != nil {
@@ -703,13 +702,12 @@ func runStep(s steps, index int, in stepInput) stepMsg {
 		}
 		msg.detail = "old values moved"
 	case 7:
-		parts := []string{}
-		if _, err := s.lookup("xdg-open"); err == nil {
-			parts = append(parts, "opener ready")
-		} else if _, err := s.lookup("open"); err == nil {
-			parts = append(parts, "opener ready")
-		} else {
-			parts = append(parts, "no opener found")
+		parts := []string{"no opener found"}
+		for _, opener := range []string{"xdg-open", "open", "rundll32"} {
+			if _, err := s.lookup(opener); err == nil {
+				parts[0] = "opener ready"
+				break
+			}
 		}
 		if os.Getenv("TERM_PROGRAM") == "kitty" || os.Getenv("KITTY_WINDOW_ID") != "" {
 			parts = append(parts, "kitty overlay ready")
@@ -756,7 +754,7 @@ func (m *installer) step(msg stepMsg) (tea.Model, tea.Cmd) {
 	case 3:
 		m.dropBuildDir() // the temporary build output is spent
 	case 4:
-		m.needPath, m.pathFile, m.pathLine = msg.needPath, msg.pathFile, msg.pathLine
+		m.needPath, m.pathHint, m.pathLine = msg.needPath, msg.pathHint, msg.pathLine
 	}
 	if m.stopping {
 		m.dropBuildDir()
@@ -845,7 +843,7 @@ func (m *installer) uninstallTarget() string {
 	if m.hasExisting && m.existing.Path != "" {
 		return m.existing.Path
 	}
-	return filepath.Join(install.DefaultPrefix(m.platform), "yorkie")
+	return filepath.Join(install.DefaultPrefix(m.platform), install.Binary)
 }
 
 // binaryInHome reports whether the uninstall may remove the target: a
@@ -927,7 +925,7 @@ func (m *installer) body() []string {
 			lines = append(lines, m.taskLine(t))
 		}
 		lines = append(lines, "")
-		dest := filepath.Join(m.prefix, "yorkie")
+		dest := filepath.Join(m.prefix, install.Binary)
 		if line := "Yorkie is installed at " + dest; terminal.StringWidth(line) <= m.width {
 			lines = append(lines, m.accent(line), "")
 		} else {
@@ -936,7 +934,7 @@ func (m *installer) body() []string {
 		}
 		if m.needPath {
 			lines = append(lines,
-				m.dim("Not on your PATH yet. Add this to "+m.pathFile+":"),
+				m.dim("Not on your PATH yet. "+m.pathHint+":"),
 				"    "+m.pathLine,
 				"",
 			)

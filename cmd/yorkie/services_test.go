@@ -90,6 +90,7 @@ func TestServicesBuildEveryIndexer(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
 	t.Setenv("HOME", filepath.Join(dir, "home"))
+	t.Setenv("USERPROFILE", filepath.Join(dir, "home")) // the home directory on Windows
 	aSrv, aCat := fakeIndexer(t, "KEY-A", "3030")
 	bSrv, bCat := fakeIndexer(t, "KEY-B", "3030,3040")
 	cfg := &config.Config{

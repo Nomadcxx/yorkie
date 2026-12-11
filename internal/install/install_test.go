@@ -5,10 +5,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// unixModes reports whether file modes mean anything here: Windows keeps only
+// a read-only bit.
+var unixModes = runtime.GOOS != "windows"
 
 func TestInstallBinaryIsAtomic(t *testing.T) {
 	dir := t.TempDir()
@@ -24,14 +29,14 @@ func TestInstallBinaryIsAtomic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o755 {
+	if unixModes && info.Mode().Perm() != 0o755 {
 		t.Errorf("dest mode = %v, want 0755", info.Mode().Perm())
 	}
 	got, err := os.ReadFile(dest)
 	if err != nil || string(got) != "binary contents" {
 		t.Fatalf("dest contents = %q, err %v", got, err)
 	}
-	if dirInfo, err := os.Stat(filepath.Dir(dest)); err != nil || dirInfo.Mode().Perm() != 0o755 {
+	if dirInfo, err := os.Stat(filepath.Dir(dest)); err != nil || (unixModes && dirInfo.Mode().Perm() != 0o755) {
 		t.Errorf("created dest dir mode = %v, err %v; want 0755", dirInfo.Mode().Perm(), err)
 	}
 
@@ -79,6 +84,9 @@ func TestInstallBinaryIsAtomic(t *testing.T) {
 }
 
 func TestBuildFromSource(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake go command is a shell script")
+	}
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "repo")
 	if err := os.Mkdir(repo, 0o755); err != nil {
@@ -162,7 +170,7 @@ func TestCreateDirs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.Mode().Perm() != tt.mode {
+		if unixModes && info.Mode().Perm() != tt.mode {
 			t.Errorf("%s mode = %v, want %v", tt.path, info.Mode().Perm(), tt.mode)
 		}
 	}
@@ -194,7 +202,7 @@ func TestCreateDirsKeepsTightenedFolders(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.Mode().Perm() != tt.mode {
+		if unixModes && info.Mode().Perm() != tt.mode {
 			t.Errorf("%s mode = %v, want %v", tt.path, info.Mode().Perm(), tt.mode)
 		}
 	}
@@ -256,6 +264,7 @@ func TestUninstallRefusesUnsafeFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home directory on Windows
 	victim := filepath.Join(dir, "home", "keep.txt")
 	binary := filepath.Join(dir, "bin", "yorkie")
 	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -104,8 +105,11 @@ func save(c *Config, validateCredentials bool) error {
 	if err := os.Rename(staged, p); err != nil {
 		return fmt.Errorf("%s: replace configuration: %w", p, err)
 	}
-	if err := folder.Sync(); err != nil {
-		return fmt.Errorf("%s: sync configuration directory: %w", p, err)
+	// Windows cannot flush a directory handle; NTFS journals the rename itself.
+	if runtime.GOOS != "windows" {
+		if err := folder.Sync(); err != nil {
+			return fmt.Errorf("%s: sync configuration directory: %w", p, err)
+		}
 	}
 	return nil
 }

@@ -7,17 +7,31 @@ package install
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
+// Binary is the yorkie command's file name on the system the installer
+// runs on.
+var Binary = func() string {
+	if runtime.GOOS == "windows" {
+		return "yorkie.exe"
+	}
+	return "yorkie"
+}()
+
 // Platform is where Yorkie will run: the Go OS and architecture, the login
-// shell mapped to one of the four rc-file dialects, and the home directory.
+// shell mapped to one of the four rc-file dialects (powershell on Windows),
+// and the home directory.
 type Platform struct{ OS, Arch, Shell, Home string }
 
 // Detect reads the environment through getenv and pairs it with the build
 // target. Anything in $SHELL that is not bash, zsh or fish is treated as
-// plain sh.
+// plain sh. Windows reads the home directory from USERPROFILE.
 func Detect(getenv func(string) string, goos, goarch string) Platform {
+	if goos == "windows" {
+		return Platform{OS: goos, Arch: goarch, Shell: "powershell", Home: getenv("USERPROFILE")}
+	}
 	shell := "sh"
 	switch base := filepath.Base(getenv("SHELL")); base {
 	case "bash", "zsh", "fish":
@@ -45,20 +59,25 @@ func OnPath(dir, pathEnv string) bool {
 	return false
 }
 
-// PathLine is the rc file and the line that puts dir on PATH for the given
-// shell. The file is written relative to home with a tilde so it displays
-// short in the installer.
-func PathLine(shell, dir string) (file, line string) {
+// PathLine is what to do with line, and the line that puts dir on PATH for
+// the given shell. Rc files are named relative to home with a tilde so they
+// display short in the installer. On Windows the line is a PowerShell command
+// that appends dir to the user's PATH; the installer never runs it itself.
+func PathLine(shell, dir string) (hint, line string) {
 	exportPath := func() string { return `export PATH="` + dir + `:$PATH"` }
 	switch shell {
+	case "powershell":
+		quoted := "'" + strings.ReplaceAll(dir, "'", "''") + "'"
+		return "Run this in PowerShell, then open a new terminal",
+			`[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + ` + quoted + `, 'User')`
 	case "fish":
-		return "~/.config/fish/config.fish", "fish_add_path " + dir
+		return "Add this to ~/.config/fish/config.fish", "fish_add_path " + dir
 	case "zsh":
-		return "~/.zshrc", exportPath()
+		return "Add this to ~/.zshrc", exportPath()
 	case "bash":
-		return "~/.bashrc", exportPath()
+		return "Add this to ~/.bashrc", exportPath()
 	default:
-		return "~/.profile", exportPath()
+		return "Add this to ~/.profile", exportPath()
 	}
 }
 

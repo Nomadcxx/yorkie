@@ -149,6 +149,13 @@ func plain(m *installer) []string {
 	return lines
 }
 
+// shows reports whether the plain view holds text wherever the installer
+// wrapped it: long temporary paths wrap, notably on Windows.
+func shows(view, text string) bool {
+	squash := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	return strings.Contains(squash(view), squash(text))
+}
+
 // startInstall drives welcome and the prefix screen into the task list.
 func startInstall(t *testing.T, m *installer) {
 	t.Helper()
@@ -212,8 +219,8 @@ func TestInstallRunsTasksInOrder(t *testing.T) {
 		}
 		pos = i
 	}
-	dest := filepath.Join(home, ".local", "bin", "yorkie")
-	if !strings.Contains(view, "Yorkie is installed at") || !strings.Contains(view, dest) {
+	dest := filepath.Join(home, ".local", "bin", install.Binary)
+	if !strings.Contains(view, "Yorkie is installed at") || !shows(view, dest) {
 		t.Errorf("no finish line with the full path in:\n%s", view)
 	}
 	// Answering n to setup quits with status 0.
@@ -251,7 +258,7 @@ func TestFailedTaskStopsAndShowsLog(t *testing.T) {
 		t.Errorf("error text missing:\n%s", view)
 	}
 	logPath := filepath.Join(d.cache, "install.log")
-	if !strings.Contains(view, logPath) {
+	if !shows(view, logPath) {
 		t.Errorf("log path missing:\n%s", view)
 	}
 	for _, name := range taskNames[4:] {
@@ -306,7 +313,7 @@ func TestPrefixExpandsTildeAgainstHome(t *testing.T) {
 	if want := filepath.Join(home, "bin"); m.prefix != want {
 		t.Errorf("prefix = %q, want %q", m.prefix, want)
 	}
-	if want := filepath.Join(home, "bin", "yorkie"); dest != want {
+	if want := filepath.Join(home, "bin", install.Binary); dest != want {
 		t.Errorf("the binary landed at %q, want %q", dest, want)
 	}
 }
@@ -353,7 +360,7 @@ func TestPrefixRefusesRelativeFolders(t *testing.T) {
 
 func TestUninstallDefaultsKeepEverything(t *testing.T) {
 	d, home := testDirs(t)
-	binary := filepath.Join(home, ".local", "bin", "yorkie")
+	binary := filepath.Join(home, ".local", "bin", install.Binary)
 	for _, dir := range []string{d.config, d.data, d.cache, filepath.Dir(binary)} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -389,7 +396,7 @@ func TestUninstallDefaultsKeepEverything(t *testing.T) {
 		}
 	}
 	view := strings.Join(plain(m), "\n")
-	if !strings.Contains(view, binary) {
+	if !shows(view, binary) {
 		t.Errorf("the removed binary is not shown:\n%s", view)
 	}
 	for _, dir := range []string{d.config, d.data, d.cache} {
@@ -455,7 +462,7 @@ func TestSetupRunsAfterExit(t *testing.T) {
 	if code := postRun(m, io.Discard, &stderr); code != 1 {
 		t.Errorf("postRun code %d, want 1 after a failed exec", code)
 	}
-	want := filepath.Join(home, ".local", "bin", "yorkie")
+	want := filepath.Join(home, ".local", "bin", install.Binary)
 	if argv0 != want {
 		t.Errorf("exec target %q, want %q", argv0, want)
 	}
@@ -468,13 +475,15 @@ func TestSetupRunsAfterExit(t *testing.T) {
 }
 
 func TestRecapPrintsCopyableLines(t *testing.T) {
-	t.Setenv("PATH", "/usr/bin:/bin")
+	usrBin := filepath.FromSlash("/usr/bin")
+	t.Setenv("PATH", usrBin+string(filepath.ListSeparator)+filepath.FromSlash("/bin"))
+	existing := filepath.Join(usrBin, install.Binary)
 	d, home := testDirs(t)
 	r := &recorder{}
 	s := happySteps(r, home)
 	s.findExisting = func(func(string) (string, error), func(string, ...string) ([]byte, error)) (install.Existing, bool) {
 		r.add("find-existing")
-		return install.Existing{Path: "/usr/bin/yorkie", Version: "1.2.3"}, true
+		return install.Existing{Path: existing, Version: "1.2.3"}, true
 	}
 	m := newInstaller(s, options{source: ".", dirs: d, version: "dev", noColor: true})
 	startModel(t, m)
@@ -482,7 +491,7 @@ func TestRecapPrintsCopyableLines(t *testing.T) {
 	var stdout strings.Builder
 	postRun(m, &stdout, io.Discard)
 	out := stdout.String()
-	dest := filepath.Join(home, ".local", "bin", "yorkie")
+	dest := filepath.Join(home, ".local", "bin", install.Binary)
 	// The install path, the PATH line with its file, and the shadowing
 	// warning print verbatim so they can be copied out of the terminal.
 	if !strings.Contains(out, dest) {
@@ -491,7 +500,7 @@ func TestRecapPrintsCopyableLines(t *testing.T) {
 	if !strings.Contains(out, "~/.zshrc") || !strings.Contains(out, "export PATH=\""+filepath.Join(home, ".local", "bin")+":$PATH\"") {
 		t.Errorf("the PATH line is not verbatim in recap:\n%s", out)
 	}
-	if !strings.Contains(out, "/usr/bin/yorkie") || !strings.Contains(out, "comes earlier") {
+	if !strings.Contains(out, existing) || !strings.Contains(out, "comes earlier") {
 		t.Errorf("no shadowing warning in recap:\n%s", out)
 	}
 	if strings.Contains(out, "\x1b[") {
@@ -516,7 +525,7 @@ func TestRecapPrintsCopyableLines(t *testing.T) {
 
 func TestUninstallNamesTheBinaryItRemoves(t *testing.T) {
 	d, home := testDirs(t)
-	binary := filepath.Join(home, ".local", "bin", "yorkie")
+	binary := filepath.Join(home, ".local", "bin", install.Binary)
 	if err := os.MkdirAll(filepath.Dir(binary), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -530,7 +539,7 @@ func TestUninstallNamesTheBinaryItRemoves(t *testing.T) {
 	send(t, m, press("enter"))
 	view := strings.Join(plain(m), "\n")
 	// Long tmp paths wrap, so check the intro and the path separately.
-	if !strings.Contains(view, "Remove ") || !strings.Contains(view, binary) {
+	if !strings.Contains(view, "Remove ") || !shows(view, binary) {
 		t.Errorf("the first question must name the binary:\n%s", view)
 	}
 
@@ -543,7 +552,7 @@ func TestUninstallNamesTheBinaryItRemoves(t *testing.T) {
 	send(t, m2, press("enter"))
 	view = strings.Join(plain(m2), "\n")
 	if !strings.Contains(view, "No Yorkie binary found at") ||
-		!strings.Contains(view, filepath.Join(home2, ".local", "bin", "yorkie")) {
+		!shows(view, filepath.Join(home2, ".local", "bin", install.Binary)) {
 		t.Errorf("a missing binary must be named:\n%s", view)
 	}
 	wanted := []string{"Remove your configuration?", "Remove the database?", "Remove the cover cache."}
@@ -748,8 +757,8 @@ func TestUninstallOutsideHomeKeepsSystemBinary(t *testing.T) {
 	send(t, m, press("down")) // Uninstall
 	send(t, m, press("enter"))
 	view := strings.Join(plain(m), "\n")
-	if !strings.Contains(view, "is outside") || !strings.Contains(view, "home folder; remove it with the tool") ||
-		!strings.Contains(view, outside) {
+	if !shows(view, "is outside") || !shows(view, "home folder; remove it with the tool") ||
+		!shows(view, outside) {
 		t.Errorf("the outside-home binary must be named:\n%s", view)
 	}
 	for range 3 {
@@ -850,7 +859,7 @@ func TestViewFitsAt80x24(t *testing.T) {
 	s3 := happySteps(r3, home)
 	s3.installBinary = func(src, dest string) error {
 		r3.add("install-binary")
-		return errors.New("replace " + filepath.Join(home, ".local", "bin", "yorkie") +
+		return errors.New("replace " + filepath.Join(home, ".local", "bin", install.Binary) +
 			": " + strings.Repeat("an uncomfortably long compiler complaint ", 3))
 	}
 	m3 := newInstaller(s3, options{source: ".", dirs: d, version: "dev", noColor: true})

@@ -232,6 +232,7 @@ func TestRebuildKeepsDatabase(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
 	t.Setenv("HOME", filepath.Join(dir, "home"))
+	t.Setenv("USERPROFILE", filepath.Join(dir, "home")) // the home directory on Windows
 	ctx := context.Background()
 
 	aSrv, _ := fakeIndexer(t, "KEY-A", "3030")
@@ -288,6 +289,7 @@ func TestSaveSettingsWritesDefaultPath(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
 	t.Setenv("HOME", filepath.Join(dir, "home"))
+	t.Setenv("USERPROFILE", filepath.Join(dir, "home")) // the home directory on Windows
 
 	env := filepath.Join(dir, ".env")
 	before := "SABNZBD_URL=http://localhost:9999\nSABNZBD_API_KEY=env-secret-9\n"
@@ -347,6 +349,7 @@ func TestSaveSettingsWritesLoadedPath(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
 	t.Setenv("HOME", filepath.Join(dir, "home"))
+	t.Setenv("USERPROFILE", filepath.Join(dir, "home")) // the home directory on Windows
 
 	cfg, err := config.Load("")
 	if err != nil {

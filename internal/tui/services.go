@@ -75,12 +75,16 @@ type Services struct {
 	Rebuild func(ctx context.Context, cfg *config.Config) (Services, error)
 }
 
-// opener names the desktop command that shows a URL on the given OS.
-func opener(goos string) string {
-	if goos == "darwin" {
-		return "open"
+// opener is the desktop command, with any leading arguments, that shows a
+// URL on the given OS.
+func opener(goos string) []string {
+	switch goos {
+	case "darwin":
+		return []string{"open"}
+	case "windows":
+		return []string{"rundll32", "url.dll,FileProtocolHandler"}
 	}
-	return "xdg-open"
+	return []string{"xdg-open"}
 }
 
 // OpenURL hands an HTTP(S) URL to the desktop's default handler.
@@ -90,8 +94,8 @@ func OpenURL(raw string) error {
 		return errors.New("not a web address")
 	}
 	command := opener(runtime.GOOS)
-	if err := exec.Command(command, u.String()).Run(); err != nil {
-		return errors.New(command + " could not open the address")
+	if err := exec.Command(command[0], append(command[1:], u.String())...).Run(); err != nil {
+		return errors.New(command[0] + " could not open the address")
 	}
 	return nil
 }

@@ -1,0 +1,3 @@
+# Keep LF everywhere: Windows checkouts would otherwise turn embedded
+# templates and test fixtures into CRLF.
+* text=auto eol=lf

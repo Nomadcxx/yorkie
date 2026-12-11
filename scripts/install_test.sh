@@ -11,7 +11,8 @@
 # Cases: a good archive reaches the installer with --from; a tampered archive
 # fails the checksum and installs nothing; an unknown architecture exits 1 with
 # an "unsupported" message; root is refused with the home-directory notice; a
-# truncated copy of the script runs nothing at all.
+# truncated copy of the script runs nothing at all; a Windows shell is pointed
+# at install.ps1.
 # Needs setsid (to run cases without a controlling terminal) and, for the one
 # case that needs a terminal, either a tty or util-linux script.
 set -euo pipefail
@@ -174,5 +175,18 @@ no_tty env YORKIE_TEST_EUID=0 HOME="$test_home" \
 [ ! -e "$marker" ] || bail "truncated: the installer ran anyway" "$tmp/truncated.err"
 passes=$((passes + 1))
 echo "ok $passes - a truncated install.sh runs nothing"
+
+# 6. Git Bash and MSYS on Windows are pointed at install.ps1 before anything
+# is downloaded.
+rm -f "$marker"
+status=0
+no_tty env YORKIE_RELEASE_BASE="http://127.0.0.1:$port" YORKIE_VERSION="$version" \
+	HOME="$test_home" YORKIE_TEST_UNAME_S=MINGW64_NT-10.0-26100 YORKIE_TEST_UNAME_M=x86_64 \
+	bash "$install_sh" >"$tmp/windows.out" 2>"$tmp/windows.err" || status=$?
+[ "$status" -eq 1 ] || bail "windows shell: exit $status" "$tmp/windows.err"
+grep -qF 'install.ps1 | iex' "$tmp/windows.err" || bail "windows shell: no pointer to install.ps1" "$tmp/windows.err"
+[ ! -e "$marker" ] || bail "windows shell: the installer ran anyway" "$tmp/windows.err"
+passes=$((passes + 1))
+echo "ok $passes - a Windows shell is pointed at install.ps1"
 
 echo "install_test: $passes cases passed"
