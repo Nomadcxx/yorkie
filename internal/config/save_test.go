@@ -35,7 +35,7 @@ func TestSaveRoundTrip(t *testing.T) {
 
 	c := testConfig(dir)
 	c.AbookURL = "https://abook.link/book/"
-	c.AbookUsername, c.AbookPassword = "reader", "fixture-password"
+	c.AbookAPIKey = "abook_fixture_key"
 	c.BayURL = "https://audiobookbay.lu/"
 	c.BayUsername = "reader"
 	c.BayPassword = `p"a\ss#$'ü  `
@@ -94,7 +94,7 @@ func TestSaveRoundTrip(t *testing.T) {
 	}
 }
 
-func TestSaveRequiresCredentialsForEnabledAbookLink(t *testing.T) {
+func TestSaveAllowsAbookLinkWithoutAPIKey(t *testing.T) {
 	dir := t.TempDir()
 	testEnv(t, dir)
 	c := testConfig(dir)
@@ -109,12 +109,11 @@ func TestSaveRequiresCredentialsForEnabledAbookLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("older config needs to open for repair: %v", err)
 	}
-	if err := Save(c); err == nil || !strings.Contains(err.Error(), "sources.abooklink requires") {
-		t.Fatalf("saving incomplete abook.link settings: %v", err)
+	if err := Save(c); err != nil {
+		t.Fatalf("saving abook.link URL without api_key failed: %v", err)
 	}
-	got, err := os.ReadFile(c.Path)
-	if err != nil || !bytes.Equal(got, old) {
-		t.Fatalf("the old config changed: %v", err)
+	if c.AbookEnabled() {
+		t.Fatal("abook.link without api_key reported enabled")
 	}
 }
 
@@ -264,5 +263,36 @@ func TestSaveRefusesNonTOML(t *testing.T) {
 	c.Path = filepath.Join(dir, "settings")
 	if err := Save(c); err == nil {
 		t.Error("Save wrote to a path with no extension")
+	}
+}
+
+func TestSaveDropsLegacyAbookLogin(t *testing.T) {
+	dir := t.TempDir()
+	testEnv(t, dir)
+	path := filepath.Join(dir, "yorkie", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	body := "[sources.abooklink]\nurl = \"https://abook.link/book/\"\nusername = \"u\"\npassword = \"legacy-secret\"\napi_key = \"abook_TESTKEY\"\n"
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if !strings.Contains(text, `api_key = "abook_TESTKEY"`) {
+		t.Fatalf("saved config missing api_key:\n%s", text)
+	}
+	if strings.Contains(text, "legacy-secret") || strings.Contains(text, `username = "u"`) {
+		t.Fatalf("saved config kept legacy abook.link credentials:\n%s", text)
 	}
 }

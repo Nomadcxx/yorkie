@@ -152,7 +152,7 @@ func build(ctx context.Context, cfg *config.Config, db *store.DB) (cli.Services,
 		if err != nil {
 			return svc, err
 		}
-		abook, err := abooklink.New(cfg.AbookURL, cfg.AbookUsername, cfg.AbookPassword, finder)
+		abook, err := abooklink.New(cfg.AbookURL, cfg.AbookAPIKey, "", finder)
 		if err != nil {
 			return svc, err
 		}

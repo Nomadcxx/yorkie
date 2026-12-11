@@ -177,9 +177,18 @@ type fileService struct {
 	Password string `toml:"password"`
 }
 
+// fileAbooklink keeps username and password declared so older config.toml
+// files still load; both are ignored and dropped on the next Save.
+type fileAbooklink struct {
+	URL      string `toml:"url"`
+	APIKey   string `toml:"api_key"`
+	Username string `toml:"username"`
+	Password string `toml:"password"`
+}
+
 type fileSources struct {
-	Abooklink    fileService `toml:"abooklink"`
-	Audiobookbay fileService `toml:"audiobookbay"`
+	Abooklink    fileAbooklink `toml:"abooklink"`
+	Audiobookbay fileService   `toml:"audiobookbay"`
 }
 
 type fileDownloaders struct {
@@ -239,12 +248,13 @@ func defaultKeys() Keys {
 	}
 }
 
-// ValidateForSave applies the requirements for new settings. Older configs
-// with an enabled abook.link and no login can still open in Setup for repair.
+// AbookEnabled reports whether abook.link has both a URL and an API key.
+func (c *Config) AbookEnabled() bool {
+	return c.AbookURL != "" && c.AbookAPIKey != ""
+}
+
+// ValidateForSave checks the configuration before writing config.toml.
 func (c *Config) ValidateForSave() error {
-	if c.AbookURL != "" && (c.AbookUsername == "" || c.AbookPassword == "") {
-		return errors.New("sources.abooklink requires both username and password when enabled")
-	}
 	return c.Validate()
 }
 
@@ -262,8 +272,10 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("%s %s", e.key, err)
 		}
 	}
+	if c.AbookAPIKey != "" && !strings.HasPrefix(c.AbookAPIKey, "abook_") {
+		return errors.New("sources.abooklink.api_key must start with abook_")
+	}
 	for _, s := range []struct{ table, username, password string }{
-		{"sources.abooklink", c.AbookUsername, c.AbookPassword},
 		{"sources.audiobookbay", c.BayUsername, c.BayPassword},
 		{"downloaders.qbittorrent", c.QBittorrentUsername, c.QBittorrentPassword},
 		{"downloaders.sabnzbd", c.SABnzbdUsername, c.SABnzbdPassword},

@@ -50,7 +50,7 @@ func probe(ctx context.Context, cfg *config.Config, target string) error {
 		if err != nil {
 			return err
 		}
-		src, err := abooklink.New(cfg.AbookURL, cfg.AbookUsername, cfg.AbookPassword, finder)
+		src, err := abooklink.New(cfg.AbookURL, cfg.AbookAPIKey, "", finder)
 		if err != nil {
 			return err
 		}

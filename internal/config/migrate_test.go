@@ -355,3 +355,29 @@ func TestLoadEnvErrorNamesKeyNotValue(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrateIgnoresAbookLogin(t *testing.T) {
+	dir := t.TempDir()
+	testEnv(t, dir)
+	envPath := filepath.Join(dir, ".env")
+	body := "ABOOKLINK_URL=https://abook.link/book/\nABOOKLINK_USERNAME=olduser\nABOOKLINK_PASSWORD=old-legacy-secret\n"
+	if err := os.WriteFile(envPath, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "config.toml")
+	cfg, err := Migrate(envPath, target)
+	if err != nil {
+		t.Fatalf("Migrate legacy abook.link .env: %v", err)
+	}
+	if cfg.AbookURL != "https://abook.link/book/" || cfg.AbookEnabled() {
+		t.Fatalf("url=%q enabled=%t", cfg.AbookURL, cfg.AbookEnabled())
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if strings.Contains(text, "olduser") || strings.Contains(text, "old-legacy-secret") {
+		t.Fatalf("migrated config.toml kept legacy login:\n%s", text)
+	}
+}

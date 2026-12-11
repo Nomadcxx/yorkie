@@ -3,8 +3,7 @@
 
 [sources.abooklink]
 url = {{quote .AbookURL}}
-username = {{quote .AbookUsername}}
-password = {{quote .AbookPassword}}
+api_key = {{quote .AbookAPIKey}}             # a "Look up and unlock" key from your abook.link Security page
 
 [sources.audiobookbay]
 url = {{quote .BayURL}}

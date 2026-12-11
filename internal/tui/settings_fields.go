@@ -111,12 +111,9 @@ var sourcesFields = []settingsField{
 	envField(fieldText, "abook.link URL", "abooklink", "sources.abooklink.url",
 		func(c *config.Config) string { return c.AbookURL },
 		func(c *config.Config, v string) { c.AbookURL = v }),
-	envField(fieldText, "Username", "abooklink", "sources.abooklink.username",
-		func(c *config.Config) string { return c.AbookUsername },
-		func(c *config.Config, v string) { c.AbookUsername = v }),
-	envField(fieldSecret, "Password", "abooklink", "sources.abooklink.password",
-		func(c *config.Config) string { return c.AbookPassword },
-		func(c *config.Config, v string) { c.AbookPassword = v }),
+	envField(fieldSecret, "API key", "abooklink", "sources.abooklink.api_key",
+		func(c *config.Config) string { return c.AbookAPIKey },
+		func(c *config.Config, v string) { c.AbookAPIKey = v }),
 	envField(fieldText, "AudioBookBay mirror", "audiobookbay", "sources.audiobookbay.url",
 		func(c *config.Config) string { return c.BayURL },
 		func(c *config.Config, v string) { c.BayURL = v }),
@@ -344,7 +341,7 @@ var serviceNames = map[string]string{
 func serviceSnapshot(c *config.Config, target string) string {
 	switch target {
 	case "abooklink":
-		return strings.Join([]string{c.AbookURL, c.AbookUsername, c.AbookPassword}, "\x00")
+		return strings.Join([]string{c.AbookURL, c.AbookAPIKey}, "\x00")
 	case "audiobookbay":
 		return strings.Join([]string{c.BayURL, c.BayUsername, c.BayPassword}, "\x00")
 	case "qbittorrent":

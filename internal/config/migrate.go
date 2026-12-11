@@ -131,6 +131,7 @@ var envKeyShape = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 
 func parseEnv(data string) (map[string]string, error) {
 	values := make(map[string]string)
+	seen := make(map[string]bool)
 	scan := bufio.NewScanner(strings.NewReader(data))
 	for line := 1; scan.Scan(); line++ {
 		raw := strings.TrimLeft(scan.Text(), " \t")
@@ -139,19 +140,23 @@ func parseEnv(data string) (map[string]string, error) {
 		}
 		key, value, ok := strings.Cut(raw, "=")
 		key = strings.TrimSpace(key)
-		if !ok || !slices.Contains(keys, key) {
+		retired := slices.Contains(legacyEnvKeys, key)
+		if !ok || (!slices.Contains(keys, key) && !retired) {
 			if ok && envKeyShape.MatchString(key) {
 				return nil, fmt.Errorf("unsupported configuration key %s at line %d", key, line)
 			}
 			return nil, fmt.Errorf("unsupported configuration at line %d", line)
 		}
-		if _, ok := values[key]; ok {
+		if seen[key] {
 			return nil, fmt.Errorf("duplicate configuration key at line %d", line)
 		}
 		if strings.ContainsRune(value, 0) {
 			return nil, fmt.Errorf("invalid configuration value at line %d", line)
 		}
-		values[key] = value
+		seen[key] = true
+		if !retired {
+			values[key] = value
+		}
 	}
 	if scan.Err() != nil {
 		return nil, errors.New("configuration line is too long")
@@ -177,8 +182,7 @@ func envValues(data []byte) (map[string]string, error) {
 
 // migrateLegacy translates the labelled pre-.env layout into its variables:
 // section headers pick the service, and URL/user/pass/API/category are its
-// fields. Audiobookshelf only reads URL and API, so the legacy credentials
-// under it are dropped.
+// fields. Services that take API keys only drop legacy user/pass fields.
 func migrateLegacy(data []byte) (map[string]string, error) {
 	var output strings.Builder
 	var service string
@@ -210,7 +214,7 @@ func migrateLegacy(data []byte) (map[string]string, error) {
 		}
 		legacyKey, value, ok := strings.Cut(raw, "=")
 		key := map[string]string{"URL": "URL", "user": "USERNAME", "pass": "PASSWORD", "API": "API_KEY", "category": "CATEGORY"}[strings.TrimSpace(legacyKey)]
-		if service == "AUDIOBOOKSHELF" && key != "URL" && key != "API_KEY" {
+		if (service == "AUDIOBOOKSHELF" || service == "ABOOKLINK") && key != "URL" && key != "API_KEY" {
 			continue
 		}
 		if !ok || service == "" || key == "" {
@@ -245,7 +249,7 @@ func decode(v map[string]string) (*Config, error) {
 			return nil, fmt.Errorf("%s %s", e.variable, err)
 		}
 	}
-	for _, service := range []string{"ABOOKLINK", "AUDIOBOOKBAY", "QBITTORRENT", "SABNZBD"} {
+	for _, service := range []string{"AUDIOBOOKBAY", "QBITTORRENT", "SABNZBD"} {
 		if (v[service+"_USERNAME"] == "") != (v[service+"_PASSWORD"] == "") {
 			return nil, fmt.Errorf("%s requires both username and password when using credentials", service)
 		}
@@ -272,7 +276,7 @@ func decode(v map[string]string) (*Config, error) {
 		return nil, errors.New("YORKIE_COVER_PROTOCOL must be auto, kitty, or none")
 	}
 	cfg := Default()
-	cfg.AbookURL, cfg.AbookUsername, cfg.AbookPassword = v["ABOOKLINK_URL"], v["ABOOKLINK_USERNAME"], v["ABOOKLINK_PASSWORD"]
+	cfg.AbookURL, cfg.AbookAPIKey = v["ABOOKLINK_URL"], v["ABOOKLINK_API_KEY"]
 	cfg.BayURL, cfg.BayUsername, cfg.BayPassword = v["AUDIOBOOKBAY_URL"], v["AUDIOBOOKBAY_USERNAME"], v["AUDIOBOOKBAY_PASSWORD"]
 	cfg.QBittorrentURL, cfg.QBittorrentUsername, cfg.QBittorrentPassword = v["QBITTORRENT_URL"], v["QBITTORRENT_USERNAME"], v["QBITTORRENT_PASSWORD"]
 	cfg.SABnzbdURL, cfg.SABnzbdAPIKey, cfg.SABnzbdUsername, cfg.SABnzbdPassword = v["SABNZBD_URL"], v["SABNZBD_API_KEY"], v["SABNZBD_USERNAME"], v["SABNZBD_PASSWORD"]
@@ -308,17 +312,24 @@ func writePrivate(dir, base string, data []byte) (string, error) {
 	if !strings.HasPrefix(base, ".") {
 		base = "." + base
 	}
-	file, err := os.CreateTemp(dir, base+".*.tmp")
+	f, err := os.CreateTemp(dir, base+".*.tmp")
 	if err != nil {
 		return "", err
 	}
-	_, err = file.Write(data)
-	if err == nil {
-		err = file.Sync()
-	}
-	if err := errors.Join(err, file.Close()); err != nil {
-		os.Remove(file.Name())
+	staged := f.Name()
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(staged)
 		return "", err
 	}
-	return file.Name(), nil
+	if err := f.Sync(); err != nil {
+		f.Close()
+		os.Remove(staged)
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(staged)
+		return "", err
+	}
+	return staged, nil
 }

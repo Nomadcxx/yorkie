@@ -475,7 +475,7 @@ func TestConfiguration(t *testing.T) {
 	if cfg.AbookURL != "https://forum.invalid/book" || cfg.BayURL != "https://bay.invalid" || cfg.QBittorrentURL != "https://qbit.invalid" {
 		t.Fatal("legacy service URLs changed")
 	}
-	if cfg.AbookPassword != "forum#literal" || cfg.SABnzbdPassword != "proxy#$literal" || cfg.SABnzbdAPIKey != "api-secret" || cfg.SABnzbdCategory != "audio-test" {
+	if cfg.AbookAPIKey != "" || cfg.SABnzbdPassword != "proxy#$literal" || cfg.SABnzbdAPIKey != "api-secret" || cfg.SABnzbdCategory != "audio-test" {
 		t.Fatal("credential values changed")
 	}
 	if len(cfg.Indexers) != 0 {
@@ -583,5 +583,61 @@ func TestIndexerConfiguration(t *testing.T) {
 		if strings.Contains(err.Error(), "k2") {
 			t.Errorf("%s: error exposed a value: %v", bad.name, err)
 		}
+	}
+}
+
+func TestLoadAcceptsLegacyAbookLogin(t *testing.T) {
+	dir := t.TempDir()
+	testEnv(t, dir)
+	path := filepath.Join(dir, "config.toml")
+	body := "[sources.abooklink]\nurl = \"https://abook.link/book/\"\nusername = \"u\"\npassword = \"legacy-secret\"\n"
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load legacy abook.link config: %v", err)
+	}
+	if cfg.AbookEnabled() {
+		t.Fatal("legacy abook.link login without api_key reported enabled")
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if strings.Contains(cfg.Redacted(), "abook.link configured=true") {
+		t.Fatalf("Redacted reported inactive abook.link configured:\n%s", cfg.Redacted())
+	}
+}
+
+func TestLoadReadsAbookAPIKey(t *testing.T) {
+	dir := t.TempDir()
+	testEnv(t, dir)
+	path := filepath.Join(dir, "config.toml")
+	body := "[sources.abooklink]\nurl = \"https://abook.link/book/\"\nusername = \"u\"\npassword = \"legacy-secret\"\napi_key = \"abook_TESTKEY\"\n"
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load abook.link api_key: %v", err)
+	}
+	if !cfg.AbookEnabled() || cfg.AbookAPIKey != "abook_TESTKEY" {
+		t.Fatalf("AbookEnabled=%t key=%q", cfg.AbookEnabled(), cfg.AbookAPIKey)
+	}
+	if !strings.Contains(cfg.Redacted(), "abook.link configured=true") || strings.Contains(cfg.Redacted(), "abook_TESTKEY") {
+		t.Fatalf("Redacted wrong:\n%s", cfg.Redacted())
+	}
+}
+
+func TestAbookAPIKeyMustLookLikeAKey(t *testing.T) {
+	cfg := Default()
+	cfg.AbookURL = "https://abook.link/"
+	cfg.AbookAPIKey = "nope"
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("invalid abook.link key accepted")
+	}
+	if !strings.Contains(err.Error(), "sources.abooklink.api_key") || strings.Contains(err.Error(), "nope") {
+		t.Fatalf("Validate error = %v", err)
 	}
 }

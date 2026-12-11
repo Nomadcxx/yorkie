@@ -110,3 +110,26 @@ func TestLoadEnvRecordsEnvOverrides(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvAbookAPIKeyOverride(t *testing.T) {
+	dir := t.TempDir()
+	testEnv(t, dir)
+	path := filepath.Join(dir, "yorkie", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("[sources.abooklink]\nurl = \"https://abook.link/\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ABOOKLINK_API_KEY", "abook_ENV")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AbookAPIKey != "abook_ENV" || !cfg.AbookEnabled() {
+		t.Fatalf("AbookAPIKey=%q enabled=%t", cfg.AbookAPIKey, cfg.AbookEnabled())
+	}
+	if o, ok := cfg.EnvOverrides["sources.abooklink.api_key"]; !ok || o.Var != "ABOOKLINK_API_KEY" {
+		t.Fatalf("EnvOverrides[sources.abooklink.api_key] = %+v (ok=%t)", o, ok)
+	}
+}

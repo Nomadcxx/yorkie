@@ -53,7 +53,7 @@ func settingsView(s settingsModel, width, height int) string {
 func TestSecretNeverRendered(t *testing.T) {
 	cfg := config.Default()
 	cfg.SABnzbdAPIKey = "abcdef123456"
-	cfg.AbookPassword = "abcdefpw"
+	cfg.AbookAPIKey = "abook_abcdefpw"
 	cfg.Indexers = []config.Indexer{{Name: "nzbgeek", Label: "NZBgeek",
 		URL: "https://api.nzbgeek.info", APIKey: "abcdefkey", Categories: []int{3030}}}
 	s := newSettings(cfg)
@@ -520,7 +520,7 @@ func TestSavePromptWraps(t *testing.T) {
 	svc := Services{Save: func(*config.Config) error { return nil }}
 	s := newSettings(config.Default())
 	s.draft.AbookURL = "https://abook.link/book/"
-	s.draft.AbookUsername, s.draft.AbookPassword = "example", "fixture-password"
+	s.draft.AbookAPIKey = "abook_fixture_key"
 	s.draft.BayURL = "https://audiobookbay.lu/"
 	s.draft.QBittorrentURL = "http://localhost:8085"
 	s.draft.SABnzbdURL = "http://localhost:9999"
@@ -615,7 +615,7 @@ func TestPasteIntoFields(t *testing.T) {
 	s.listFocus = true
 	s.section, s.field = secSources, 1
 	s, _ = s.update(tea.PasteMsg{Content: "user"}, svc)
-	if s.editing != nil || s.draft.AbookUsername != "" {
+	if s.editing != nil || s.draft.AbookAPIKey != "" {
 		t.Fatal("paste edited from the section pane")
 	}
 	// Key rows capture a press instead; a paste does nothing to them.
