@@ -135,3 +135,69 @@ func TestPacedRequestsAreSpaced(t *testing.T) {
 		t.Fatalf("cancelled wait = %v (requests %d)", err, served.Load())
 	}
 }
+
+func TestCallReturnsErrorStatusWithBody(t *testing.T) {
+	const payload = `{"error":{"code":"unlock_limit"}}`
+	var gotTE []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotTE = append([]string(nil), r.TransferEncoding...)
+		w.Header().Set("Retry-After", "7")
+		w.WriteHeader(http.StatusTooManyRequests)
+		fmt.Fprint(w, payload)
+	}))
+	defer server.Close()
+	client, err := New(server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := client.Request(context.Background(), http.MethodGet, "books", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Call(req, 1024)
+	if err != nil {
+		t.Fatalf("Call error = %v", err)
+	}
+	if resp.Status != http.StatusTooManyRequests || resp.Header.Get("Retry-After") != "7" || string(resp.Body) != payload {
+		t.Fatalf("Call = %d %q %q", resp.Status, resp.Header.Get("Retry-After"), string(resp.Body))
+	}
+	if len(gotTE) != 0 {
+		t.Fatalf("GET Call sent Transfer-Encoding %v", gotTE)
+	}
+}
+
+func TestCallRefusesRedirects(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/other", http.StatusFound)
+	}))
+	defer server.Close()
+	client, err := New(server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := client.Request(context.Background(), http.MethodGet, "books", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Call(req, 1024); !errors.Is(err, ErrRedirect) {
+		t.Fatalf("Call redirect error = %v, want ErrRedirect", err)
+	}
+}
+
+func TestCallEnforcesTheByteLimit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "12345")
+	}))
+	defer server.Close()
+	client, err := New(server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := client.Request(context.Background(), http.MethodGet, "books", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Call(req, 4); !errors.Is(err, ErrResponseTooLarge) {
+		t.Fatalf("Call byte limit error = %v, want ErrResponseTooLarge", err)
+	}
+}

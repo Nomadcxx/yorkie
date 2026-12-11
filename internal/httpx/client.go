@@ -26,6 +26,14 @@ var (
 	ErrTransport        = errors.New("HTTP request failed")
 )
 
+// Response is a bounded non-redirect HTTP reply returned to callers that
+// inspect API status codes, headers and error bodies directly.
+type Response struct {
+	Status int
+	Header http.Header
+	Body   []byte
+}
+
 type Client struct {
 	base *url.URL
 	http http.Client
@@ -131,15 +139,35 @@ func (c *Client) Send(req *http.Request, maxBytes int64) ([]byte, error) {
 	return c.do(req, maxBytes, false)
 }
 
+// Call forbids redirects and returns any non-redirect reply with its status,
+// headers and bounded body, so JSON APIs can inspect structured error codes.
+// Mutating requests also forbid transport replay.
+func (c *Client) Call(req *http.Request, maxBytes int64) (Response, error) {
+	req = req.Clone(req.Context())
+	req.GetBody = nil
+	if req.Method != http.MethodGet && req.Method != http.MethodHead && (req.Body == nil || req.Body == http.NoBody) {
+		req.Body = io.NopCloser(strings.NewReader(""))
+	}
+	return c.exchange(req, maxBytes, false, true)
+}
+
 func (c *Client) do(req *http.Request, maxBytes int64, follow bool) ([]byte, error) {
+	resp, err := c.exchange(req, maxBytes, follow, false)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Body, nil
+}
+
+func (c *Client) exchange(req *http.Request, maxBytes int64, follow, rawStatus bool) (Response, error) {
 	if !c.sameOrigin(req.URL) || (req.Host != "" && !strings.EqualFold(req.Host, c.base.Host)) {
-		return nil, errors.New("request does not target the configured service")
+		return Response{}, errors.New("request does not target the configured service")
 	}
 	if maxBytes <= 0 || maxBytes == math.MaxInt64 {
-		return nil, errors.New("invalid HTTP byte limit")
+		return Response{}, errors.New("invalid HTTP byte limit")
 	}
 	if err := c.wait(req.Context()); err != nil {
-		return nil, err
+		return Response{}, err
 	}
 	client := c.http
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
@@ -150,20 +178,25 @@ func (c *Client) do(req *http.Request, maxBytes int64, follow bool) ([]byte, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, safeError(err)
+		return Response{}, safeError(err)
 	}
 	defer resp.Body.Close()
-	if err := statusError(resp.StatusCode); err != nil {
-		return nil, err
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return Response{}, ErrRedirect
+	}
+	if !rawStatus {
+		if err := statusError(resp.StatusCode); err != nil {
+			return Response{}, err
+		}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		return nil, safeError(err)
+		return Response{}, safeError(err)
 	}
 	if int64(len(body)) > maxBytes {
-		return nil, ErrResponseTooLarge
+		return Response{}, ErrResponseTooLarge
 	}
-	return body, nil
+	return Response{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: body}, nil
 }
 
 func safeError(err error) error {
