@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -229,5 +230,72 @@ func TestMoveOrigin(t *testing.T) {
 	}
 	if err := db.MoveOrigin(ctx, "audiobookbay", "not a url"); err == nil {
 		t.Error("accepted an origin without a scheme and host")
+	}
+}
+
+func TestMigrationClearsAbooklinkHistory(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "yorkie.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, schema := range []string{initialSchema, statusSchema, listingsSchema} {
+		if _, err := raw.ExecContext(ctx, schema); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := raw.ExecContext(ctx, "PRAGMA user_version = "+string(rune('1'+i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, src := range []struct {
+		name, kind, backend string
+	}{
+		{"abooklink", "nzb", "sabnzbd"},
+		{"audiobookbay", "torrent", "qbittorrent"},
+	} {
+		if _, err := raw.ExecContext(ctx,
+			`INSERT INTO entries (source, source_id, kind, title, categories_json, first_seen_at, last_seen_at) VALUES (?, '1', ?, 'Book', '["history"]', 100, 100)`,
+			src.name, src.kind); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := raw.ExecContext(ctx,
+			`INSERT INTO downloads (source, source_id, backend, category, reserved_at, backend_scope) VALUES (?, '1', ?, 'audio', 100, 'scope')`,
+			src.name, src.backend); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := raw.ExecContext(ctx,
+			`INSERT INTO listings (category, source, source_id) VALUES ('history', ?, '1')`, src.name); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := raw.ExecContext(ctx,
+			`INSERT INTO source_status (source, checked_at, error) VALUES (?, 100, '')`, src.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	for _, table := range []string{"entries", "downloads", "listings", "source_status"} {
+		var abook, bay int
+		if err := db.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" WHERE source = 'abooklink'").Scan(&abook); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table+" WHERE source = 'audiobookbay'").Scan(&bay); err != nil {
+			t.Fatal(err)
+		}
+		if abook != 0 || bay != 1 {
+			t.Errorf("%s: abooklink=%d audiobookbay=%d, want 0 and 1", table, abook, bay)
+		}
 	}
 }

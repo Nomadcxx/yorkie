@@ -24,6 +24,9 @@ var statusSchema string
 //go:embed migrations/003_listings.sql
 var listingsSchema string
 
+//go:embed migrations/004_abooklink_api.sql
+var abooklinkAPISchema string
+
 type DB struct {
 	db   *sql.DB
 	path string
@@ -122,7 +125,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	migrations := []string{initialSchema, statusSchema, listingsSchema}
+	migrations := []string{initialSchema, statusSchema, listingsSchema, abooklinkAPISchema}
 	if version < 0 || version > len(migrations) {
 		return fmt.Errorf("unsupported database schema version %d", version)
 	}
