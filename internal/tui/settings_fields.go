@@ -111,9 +111,7 @@ var sourcesFields = []settingsField{
 	envField(fieldText, "abook.link URL", "abooklink", "sources.abooklink.url",
 		func(c *config.Config) string { return c.AbookURL },
 		func(c *config.Config, v string) { c.AbookURL = v }),
-	envField(fieldSecret, "API key", "abooklink", "sources.abooklink.api_key",
-		func(c *config.Config) string { return c.AbookAPIKey },
-		func(c *config.Config, v string) { c.AbookAPIKey = v }),
+	abookAPIKeyField(),
 	envField(fieldText, "AudioBookBay mirror", "audiobookbay", "sources.audiobookbay.url",
 		func(c *config.Config) string { return c.BayURL },
 		func(c *config.Config, v string) { c.BayURL = v }),
@@ -123,6 +121,21 @@ var sourcesFields = []settingsField{
 	envField(fieldSecret, "Password", "audiobookbay", "sources.audiobookbay.password",
 		func(c *config.Config) string { return c.BayPassword },
 		func(c *config.Config, v string) { c.BayPassword = v }),
+}
+
+// abookAPIKeyField edits the abook.link developer key and rejects values
+// that do not start with abook_.
+func abookAPIKeyField() settingsField {
+	f := envField(fieldSecret, "API key", "abooklink", "sources.abooklink.api_key",
+		func(c *config.Config) string { return c.AbookAPIKey },
+		func(c *config.Config, v string) { c.AbookAPIKey = v })
+	f.check = func(v string) error {
+		if v != "" && !strings.HasPrefix(v, "abook_") {
+			return errors.New("API key must start with abook_")
+		}
+		return nil
+	}
+	return f
 }
 
 // indexerFields edits one indexer once it is open.

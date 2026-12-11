@@ -65,7 +65,7 @@ func sourceInfos(cfg *config.Config) []tui.SourceInfo {
 		infos = append(infos, tui.SourceInfo{Name: "audiobookbay", Label: "AudioBookBay", Short: "ABB", Colour: c})
 		mark(c)
 	}
-	if cfg.AbookURL != "" {
+	if cfg.AbookEnabled() {
 		c := theme("abooklink", "111")
 		infos = append(infos, tui.SourceInfo{Name: "abooklink", Label: "abook.link", Short: "abook", Colour: c})
 		mark(c)
@@ -147,12 +147,12 @@ func build(ctx context.Context, cfg *config.Config, db *store.DB) (cli.Services,
 		}
 		sources = append(sources, bay)
 	}
-	if cfg.AbookURL != "" {
+	if cfg.AbookEnabled() {
 		finder, err := nzbsearch.New(nzbsearch.NZBKingURL, nzbsearch.NZBIndexURL)
 		if err != nil {
 			return svc, err
 		}
-		abook, err := abooklink.New(cfg.AbookURL, cfg.AbookAPIKey, "", finder)
+		abook, err := abooklink.New(cfg.AbookURL, cfg.AbookAPIKey, finder)
 		if err != nil {
 			return svc, err
 		}

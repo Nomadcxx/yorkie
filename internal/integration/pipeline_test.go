@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,6 +36,7 @@ const (
 	torrent    = "d4:info" + info + "e"
 	fixtureSum = "9bb994b7c72256a7370facad40fa2e3a71c3ad8c"
 	frenchID   = "the-french-revolution-christopher-hibbert"
+	abookKey   = "abook_pipeline_secret"
 	searchCode = "Xq7Lm2Pz9Rt4Vw8Ka"
 	archivePW  = "example.archive.password"
 	nzoID      = "SABnzbd_nzo_pipeline"
@@ -45,7 +45,7 @@ const (
 )
 
 // secrets must never reach command output.
-var secrets = []string{"pa#ss", "sab-secret", "abs-secret", archivePW, "downld0", "PHPSESSID", "SMFCookie", "/torrent/", "/usenet/"}
+var secrets = []string{"pa#ss", abookKey, "sab-secret", "abs-secret", archivePW, "downld0", "PHPSESSID", "SMFCookie", "/torrent/", "/usenet/"}
 
 var infoHash = fmt.Sprintf("%x", sha1.Sum([]byte(info)))
 
@@ -57,8 +57,9 @@ func fixture(t *testing.T, pkg, name, base string) string {
 	return strings.ReplaceAll(string(data), "{{BASE}}", base)
 }
 
-// world is one fake network: AudioBookBay at the root, abook.link under
-// /book, NZBKing search at /search/, qBittorrent, SABnzbd and Audiobookshelf.
+// world is one fake network: AudioBookBay at the root, the abook.link
+// developer API under /api/abook/v1/, NZBKing search at /search/,
+// qBittorrent, SABnzbd and Audiobookshelf.
 type world struct {
 	t      *testing.T
 	server *httptest.Server
@@ -108,9 +109,9 @@ func (w *world) serve(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("Content-Type", "application/x-bittorrent")
 		fmt.Fprint(rw, torrent)
 
-	// abook.link
-	case p == "/book/index.php":
-		w.forum(rw, r)
+	// abook.link developer API
+	case strings.HasPrefix(p, "/api/abook/v1/"):
+		w.abookAPI(rw, r, strings.TrimPrefix(p, "/api/abook/v1/"))
 
 	// NZBKing; NZBIndex is the unused fallback
 	case p == "/search/":
@@ -133,36 +134,27 @@ func (w *world) serve(rw http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (w *world) forum(rw http.ResponseWriter, r *http.Request) {
-	t, base := w.t, w.server.URL+"/book"
-	q, _ := url.ParseQuery(strings.ReplaceAll(r.URL.RawQuery, ";", "&"))
-	login := `<form action="` + base + `/index.php?PHPSESSID=abc&amp;action=login2" name="frmLogin" method="post"><input type="text" name="user"><input type="password" name="passwrd"><input type="hidden" name="hash_passwrd" value=""><input type="hidden" name="c2a995a7" value="test-token"></form>`
-	switch q.Get("action") {
-	case "login":
-		fmt.Fprint(rw, login)
-		return
-	case "login2":
-		http.SetCookie(rw, &http.Cookie{Name: "SMFCookie", Value: "ok", Path: "/book"})
-		http.Redirect(rw, r, "?action=login2;sa=check", http.StatusFound)
+func (w *world) abookAPI(rw http.ResponseWriter, r *http.Request, route string) {
+	if r.Header.Get("Authorization") != "Bearer "+abookKey {
+		w.t.Error("abook.link API request lacked the bearer key")
+		rw.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprint(rw, `{"error":{"code":"invalid_key","message":"invalid key"}}`)
 		return
 	}
-	if c, err := r.Cookie("SMFCookie"); err != nil || c.Value != "ok" {
-		fmt.Fprint(rw, login)
-		return
-	}
+	base := w.server.URL
+	rw.Header().Set("Content-Type", "application/json")
 	switch {
-	case strings.HasPrefix(q.Get("board"), "34."):
-		fmt.Fprint(rw, fixture(t, "abooklink", "board.html", base))
-	case q.Get("action") == "thank":
+	case r.Method == http.MethodGet && route == "books":
+		if r.URL.Query().Get("board") != "history-34" {
+			w.t.Errorf("abook.link board = %q", r.URL.Query().Get("board"))
+		}
+		fmt.Fprintf(rw, `{"items":[{"id":"124760","url":%q,"subject":"Osman's Dream","createdAt":"2026-04-01T12:00:00Z","board":{"slug":"history-34","name":"History"},"book":{"title":"Osman's Dream","author":"Caroline Finkel","narrator":"Reader","format":"MP3"}}],"nextBefore":null}`, base+"/d/124760")
+	case r.Method == http.MethodGet && route == "books/124760":
+		fmt.Fprintf(rw, `{"item":{"id":"124760","url":%q,"subject":"Osman's Dream","createdAt":"2026-04-01T12:00:00Z","board":{"slug":"history-34","name":"History"},"book":{"title":"Osman's Dream","author":"Caroline Finkel","narrator":"Reader","format":"MP3"},"details":{"narrator":"Reader","format":"MP3","sizeBytes":898629632,"description":"The history of the Ottoman Empire.","coverUrl":%q}}}`, base+"/d/124760", base+"/covers/124760.jpg")
+	case r.Method == http.MethodPost && route == "books/124760/unlock":
 		w.thanks.Add(1)
 		w.unlocked.Store(true)
-		http.Redirect(rw, r, "?topic=124760.0", http.StatusFound)
-	case q.Get("topic") == "124760.0":
-		name := "topic.html"
-		if w.unlocked.Load() {
-			name = "topic_unlocked.html"
-		}
-		fmt.Fprint(rw, fixture(t, "abooklink", name, base))
+		fmt.Fprintf(rw, `{"discussionId":"124760","postId":"9001","searchString":%q,"password":%q,"thanked":true}`, searchCode, archivePW)
 	default:
 		http.NotFound(rw, r)
 	}
@@ -301,7 +293,7 @@ func (w *world) services(t *testing.T) cli.Services {
 	if err != nil {
 		t.Fatal(err)
 	}
-	abook, err := abooklink.New(base+"/book", "tester", "pa#ss", finder)
+	abook, err := abooklink.New(base+"/book", abookKey, finder)
 	if err != nil {
 		t.Fatal(err)
 	}

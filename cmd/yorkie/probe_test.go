@@ -370,3 +370,77 @@ func TestSaveSettingsWritesLoadedPath(t *testing.T) {
 		t.Errorf("Save filled the draft's category in place: %q", draft.QBittorrentCategory)
 	}
 }
+
+func TestProbeAbooklinkCapabilities(t *testing.T) {
+	ctx := context.Background()
+	const key = "abook_probe_secret_9k1"
+
+	t.Run("missing api key", func(t *testing.T) {
+		cfg := &config.Config{AbookURL: "https://abook.link/book/"}
+		err := probe(ctx, cfg, "abooklink")
+		if err == nil || err.Error() != "Abooklink needs an API key" {
+			t.Fatalf("probe = %v, want %q", err, "Abooklink needs an API key")
+		}
+	})
+
+	t.Run("bad prefix hides key", func(t *testing.T) {
+		cfg := &config.Config{AbookURL: "https://abook.link/", AbookAPIKey: "bad-secret-value"}
+		err := probe(ctx, cfg, "abooklink")
+		if err == nil || strings.Contains(err.Error(), "bad-secret-value") {
+			t.Fatalf("probe = %v", err)
+		}
+	})
+
+	var status int
+	var body string
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/abook/v1/capabilities" {
+			http.NotFound(w, r)
+			return
+		}
+		gotAuth = r.Header.Get("Authorization")
+		w.WriteHeader(status)
+		fmt.Fprint(w, body)
+	}))
+	defer srv.Close()
+
+	cfg := &config.Config{AbookURL: srv.URL + "/book/", AbookAPIKey: key}
+
+	t.Run("search only scope refused", func(t *testing.T) {
+		status = http.StatusOK
+		body = `{"scopes":["catalogue:read"]}`
+		err := probe(ctx, cfg, "abooklink")
+		want := `abook.link key can search but cannot unlock; make a "Look up and unlock" key`
+		if err == nil || err.Error() != want {
+			t.Fatalf("probe = %v, want %q", err, want)
+		}
+		if gotAuth != "Bearer "+key {
+			t.Errorf("Authorization = %q", gotAuth)
+		}
+		if strings.Contains(err.Error(), key) {
+			t.Errorf("probe error leaked key: %v", err)
+		}
+	})
+
+	t.Run("search and unlock scopes pass", func(t *testing.T) {
+		status = http.StatusOK
+		body = `{"scopes":["catalogue:read","releases:unlock"]}`
+		if err := probe(ctx, cfg, "abooklink"); err != nil {
+			t.Fatalf("probe = %v, want nil", err)
+		}
+	})
+
+	t.Run("unauthorized hides key", func(t *testing.T) {
+		status = http.StatusUnauthorized
+		body = fmt.Sprintf(`{"error":{"code":"invalid_key","message":"rejected %s"}}`, key)
+		err := probe(ctx, cfg, "abooklink")
+		want := "abook.link key is invalid, expired or revoked"
+		if err == nil || err.Error() != want {
+			t.Fatalf("probe = %v, want %q", err, want)
+		}
+		if strings.Contains(err.Error(), key) {
+			t.Errorf("probe error leaked key: %v", err)
+		}
+	})
+}

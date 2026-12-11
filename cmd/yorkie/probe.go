@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,10 +11,10 @@ import (
 
 	"github.com/Nomadcxx/yorkie/internal/arrimport"
 	"github.com/Nomadcxx/yorkie/internal/audiobookshelf"
+	"github.com/Nomadcxx/yorkie/internal/catalog"
 	"github.com/Nomadcxx/yorkie/internal/config"
 	"github.com/Nomadcxx/yorkie/internal/downloader/qbittorrent"
 	"github.com/Nomadcxx/yorkie/internal/downloader/sabnzbd"
-	"github.com/Nomadcxx/yorkie/internal/nzbsearch"
 	"github.com/Nomadcxx/yorkie/internal/source/abooklink"
 	"github.com/Nomadcxx/yorkie/internal/source/audiobookbay"
 	"github.com/Nomadcxx/yorkie/internal/source/newznab"
@@ -46,16 +47,24 @@ func probe(ctx context.Context, cfg *config.Config, target string) error {
 		if strings.TrimSpace(cfg.AbookURL) == "" {
 			return fmt.Errorf("Abooklink is not configured")
 		}
-		finder, err := nzbsearch.New(nzbsearch.NZBKingURL, nzbsearch.NZBIndexURL)
+		if strings.TrimSpace(cfg.AbookAPIKey) == "" {
+			return fmt.Errorf("Abooklink needs an API key")
+		}
+		src, err := abooklink.New(cfg.AbookURL, cfg.AbookAPIKey, nil)
 		if err != nil {
 			return err
 		}
-		src, err := abooklink.New(cfg.AbookURL, cfg.AbookAPIKey, "", finder)
+		search, unlock, err := src.Capabilities(ctx)
 		if err != nil {
-			return err
+			return errors.New(catalog.SourceFailure(err))
 		}
-		_, err = src.Search(ctx, "history")
-		return err
+		if !search {
+			return errors.New("abook.link key cannot search the catalogue")
+		}
+		if !unlock {
+			return errors.New(`abook.link key can search but cannot unlock; make a "Look up and unlock" key`)
+		}
+		return nil
 	case target == "audiobookbay":
 		if strings.TrimSpace(cfg.BayURL) == "" {
 			return fmt.Errorf("AudioBookBay is not configured")

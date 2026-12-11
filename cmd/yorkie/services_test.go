@@ -166,8 +166,9 @@ func TestSourceInfos(t *testing.T) {
 // colour stays out of the rotation for the rest.
 func TestSourceInfosHonoursThemeSources(t *testing.T) {
 	cfg := &config.Config{
-		BayURL:   "https://bay.example",
-		AbookURL: "https://abook.example",
+		BayURL:      "https://bay.example",
+		AbookURL:    "https://abook.example",
+		AbookAPIKey: "abook_TEST",
 		Theme: config.Theme{Sources: map[string]config.Colour{
 			"audiobookbay": "200",
 			"themed":       "190",
@@ -192,5 +193,68 @@ func TestSourceInfosHonoursThemeSources(t *testing.T) {
 	got := sourceInfos(cfg)
 	if !slices.Equal(got, want) {
 		t.Fatalf("sourceInfos = %+v, want %+v", got, want)
+	}
+}
+
+func TestAbooklinkNeedsAPIKeyToEnable(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "yorkie.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	ixSrv, _ := fakeIndexer(t, "KEY-A", "3030")
+	cfg := &config.Config{
+		AbookURL: "https://abook.example/book/",
+		Indexers: []config.Indexer{
+			{Name: "a", Label: "A Indexer", URL: ixSrv.URL, APIKey: "KEY-A", Categories: []int{3030}},
+		},
+	}
+
+	for _, info := range sourceInfos(cfg) {
+		if info.Name == "abooklink" {
+			t.Fatalf("sourceInfos included abooklink without an API key: %+v", sourceInfos(cfg))
+		}
+	}
+	svc, err := build(ctx, cfg, db)
+	if err != nil {
+		t.Fatalf("build without abooklink key = %v", err)
+	}
+	for _, c := range svc.Checks {
+		if c.Name == "abooklink" {
+			t.Fatalf("build added abooklink check without an API key")
+		}
+	}
+	d, err := svc.Catalog.Discover(ctx, "dune", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := d.Sources["abooklink"]; ok {
+		t.Fatalf("catalog included abooklink without an API key: %+v", d.Sources)
+	}
+
+	cfg.AbookAPIKey = "abook_TEST"
+	foundInfo := false
+	for _, info := range sourceInfos(cfg) {
+		if info.Name == "abooklink" {
+			foundInfo = true
+		}
+	}
+	if !foundInfo {
+		t.Fatalf("sourceInfos omitted abooklink when URL and key are set: %+v", sourceInfos(cfg))
+	}
+	svc, err = build(ctx, cfg, db)
+	if err != nil {
+		t.Fatalf("build with abooklink key = %v", err)
+	}
+	foundCheck := false
+	for _, c := range svc.Checks {
+		if c.Name == "abooklink" {
+			foundCheck = true
+		}
+	}
+	if !foundCheck {
+		t.Fatalf("build omitted abooklink check when URL and key are set")
 	}
 }

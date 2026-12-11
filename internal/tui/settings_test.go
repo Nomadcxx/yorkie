@@ -626,3 +626,62 @@ func TestPasteIntoFields(t *testing.T) {
 		t.Fatal("paste edited a key row")
 	}
 }
+
+func TestSourcesAbooklinkAPIKeyAndNote(t *testing.T) {
+	s := newSettings(config.Default())
+	s.section, s.listFocus = secSources, false
+
+	var labels []string
+	for _, r := range s.rows() {
+		if r.target == "abooklink" {
+			labels = append(labels, r.label)
+		}
+	}
+	if !reflect.DeepEqual(labels, []string{"abook.link URL", "API key"}) {
+		t.Fatalf("abooklink rows = %v, want [abook.link URL API key]", labels)
+	}
+
+	const note = `abook.link needs a "Look up and unlock" key from your forum Security page.`
+	if view := settingsView(s, 120, 24); strings.Contains(view, note) {
+		t.Fatalf("note shown before URL is set:\n%s", view)
+	}
+
+	s.draft.AbookURL = "https://abook.link/book/"
+	for _, w := range []int{80, 120} {
+		if view := settingsView(s, w, 24); !strings.Contains(view, note) {
+			t.Fatalf("missing key note at width %d:\n%s", w, view)
+		}
+	}
+	for _, w := range []int{40, 60, 100} {
+		for _, l := range s.view(w, 24, style{noColor: true}) {
+			if got := cells(l); got > w {
+				t.Fatalf("width %d: %d cells in %q", w, got, l)
+			}
+		}
+	}
+
+	// Committing a value without the abook_ prefix is refused.
+	s.field = 1 // abook.link API key
+	pressSettings(t, &s, Services{}, "enter", "n", "o", "p", "e", "enter")
+	if s.editing == nil || s.err == "" {
+		t.Fatalf("invalid API key committed: editing=%v err=%q", s.editing != nil, s.err)
+	}
+	if strings.Contains(s.err, "nope") {
+		t.Fatalf("error echoed typed key: %q", s.err)
+	}
+
+	// Clearing and pasting a valid key commits and clears the note.
+	pressSettings(t, &s, Services{}, "ctrl+u")
+	s = s.paste("abook_valid_key")
+	pressSettings(t, &s, Services{}, "enter")
+	if s.editing != nil || s.err != "" || s.draft.AbookAPIKey != "abook_valid_key" {
+		t.Fatalf("valid key failed commit: editing=%v err=%q key=%q", s.editing != nil, s.err, s.draft.AbookAPIKey)
+	}
+	view := settingsView(s, 120, 24)
+	if strings.Contains(view, note) {
+		t.Fatalf("note still shown after key was set:\n%s", view)
+	}
+	if strings.Contains(view, "abook_valid_key") || !strings.Contains(view, "set · 15 chars") {
+		t.Fatalf("API key rendered unexpectedly:\n%s", view)
+	}
+}

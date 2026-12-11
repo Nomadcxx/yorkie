@@ -783,7 +783,7 @@ func (m App) sourcesLines() []string {
 	lines := []string{
 		st.accent("Sources"),
 		row("audiobookbay", c.BayURL != "", source("audiobookbay"), ""),
-		row("abooklink", c.AbookURL != "", source("abooklink"), ""),
+		row("abooklink", c.AbookEnabled(), source("abooklink"), ""),
 	}
 	if len(c.Indexers) > 0 {
 		lines = append(lines, st.accent("Indexers"))

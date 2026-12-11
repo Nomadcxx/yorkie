@@ -5,6 +5,10 @@ import (
 	"strings"
 )
 
+// abookAPIKeyNote sits under the abook.link API key row whenever a URL is set
+// without a key, including configs upgraded from the old forum login.
+const abookAPIKeyNote = `abook.link needs a "Look up and unlock" key from your forum Security page.`
+
 // The column split of the settings screen.
 const (
 	settingsWide      = 100 // panels side by side from here
@@ -212,6 +216,12 @@ func (s settingsModel) formLines(width, avail int, st style) []string {
 		lines = append(lines, s.rowLine(r, i == s.field && !s.listFocus, labelW, width, st))
 		if res, bad := s.failedResult(r.target); bad {
 			lines = append(lines, st.bad(fit("    "+res.text, width)))
+		}
+		if r.target == "abooklink" && r.f != nil && r.f.label == "API key" &&
+			strings.TrimSpace(s.draft.AbookURL) != "" && s.draft.AbookAPIKey == "" {
+			for _, line := range wrapLines(abookAPIKeyNote, max(width-2, 8), 3) {
+				lines = append(lines, st.dim(fit("  "+line, width)))
+			}
 		}
 	}
 	from := 0
