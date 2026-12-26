@@ -190,7 +190,7 @@ yorkie setup
 yorkie search [--json] QUERY
 yorkie latest [--json] CATEGORY
 yorkie details [--json] SOURCE:ID
-yorkie download --yes [--json] SOURCE:ID
+yorkie download --yes [--again] [--json] SOURCE:ID
 yorkie release --yes SOURCE:ID
 yorkie queue [--json] [--watch]
 yorkie pause|resume [--json] BACKEND:ID
@@ -215,6 +215,9 @@ backend listed there as stale: its jobs are the last ones Yorkie saw, at
   reserved and `yorkie doctor` lists it. Check the downloader, then clear it
   with `yorkie release --yes SOURCE:ID` once active submissions have finished.
   Yorkie never retries a submission on its own.
+- To send something again, press `d` on it in the TUI, or add `--again` to
+  `yorkie download`. Yorkie checks the downloader first and never repeats a job
+  that is still active.
 - Yorkie hands archive passwords to SABnzbd and never stores or prints them.
 - Live tests run only when you opt in. See [docs/testing.md](docs/testing.md).
 

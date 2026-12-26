@@ -162,11 +162,14 @@ func (c *Client) Check(ctx context.Context) error {
 func (c *Client) Add(ctx context.Context, torrent artifact.Artifact) (string, error) {
 	name, data, expectedRemoteID := torrent.Filename, torrent.Bytes, torrent.InfoHash
 	if !validHash(expectedRemoteID) || len(data) == 0 || len(data) > 16<<20 {
-		return "", fmt.Errorf("%w: invalid torrent transfer details", downloader.ErrRejected)
+		return "", fmt.Errorf("invalid torrent transfer details; %w", downloader.ErrRejected)
 	}
 	if c.user != "" {
 		if _, err := c.version(ctx); err != nil {
-			return "", fmt.Errorf("%w: %w", downloader.ErrRejected, err)
+			if failure := downloader.SendFailure("qBittorrent", err); errors.Is(failure, downloader.ErrRejected) {
+				return "", failure
+			}
+			return "", fmt.Errorf("%w; %w", err, downloader.ErrRejected)
 		}
 	}
 	name = path.Base(strings.ReplaceAll(name, "\\", "/"))
@@ -190,18 +193,18 @@ func (c *Client) Add(ctx context.Context, torrent artifact.Artifact) (string, er
 	}
 	req, err := c.request(ctx, http.MethodPost, "torrents/add", &body)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", downloader.ErrRejected, err)
+		return "", fmt.Errorf("%w; %w", err, downloader.ErrRejected)
 	}
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	response, err := c.http.Send(req, 4096)
 	if err != nil {
-		return "", err
+		return "", downloader.SendFailure("qBittorrent", err)
 	}
 	switch strings.TrimSpace(string(response)) {
 	case "Ok.":
 		return strings.ToLower(expectedRemoteID), nil
 	case "Fails.":
-		return "", fmt.Errorf("%w: qBittorrent refused the torrent", downloader.ErrRejected)
+		return "", fmt.Errorf("qBittorrent refused the torrent; %w", downloader.ErrRejected)
 	}
 	// New qBittorrent releases return structured add results.
 	var result struct {
@@ -217,12 +220,21 @@ func (c *Client) Add(ctx context.Context, torrent artifact.Artifact) (string, er
 	return "", errors.New("qBittorrent did not confirm the torrent submission")
 }
 
-func (c *Client) Lookup(ctx context.Context, id string) (bool, error) {
+// Find returns one torrent of the configured category.
+func (c *Client) Find(ctx context.Context, id string) (queue.Item, bool, error) {
 	if !validHash(id) {
-		return false, errors.New("invalid qBittorrent torrent hash")
+		return queue.Item{}, false, errors.New("invalid qBittorrent torrent hash")
 	}
 	items, err := c.items(ctx, strings.ToLower(id))
-	return len(items) > 0, err
+	if err != nil || len(items) == 0 {
+		return queue.Item{}, false, err
+	}
+	return items[0], true, nil
+}
+
+func (c *Client) Lookup(ctx context.Context, id string) (bool, error) {
+	_, found, err := c.Find(ctx, id)
+	return found, err
 }
 
 func (c *Client) Pause(ctx context.Context, id string) error {

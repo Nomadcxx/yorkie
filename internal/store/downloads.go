@@ -55,6 +55,13 @@ func (db *DB) Release(ctx context.Context, id catalog.Identity) error {
 	return requireRow(res, err)
 }
 
+// Forget removes an acknowledged submission so the entry can be sent again.
+// It names the job it replaces, so a newer send is never dropped.
+func (db *DB) Forget(ctx context.Context, id catalog.Identity, remoteID string) error {
+	res, err := db.db.ExecContext(ctx, "DELETE FROM downloads WHERE source = ? AND source_id = ? AND remote_id = ?", id.Source, id.SourceID, remoteID)
+	return requireRow(res, err)
+}
+
 func (db *DB) Acknowledge(ctx context.Context, id catalog.Identity, remoteID string, now time.Time) error {
 	tx, err := db.db.BeginTx(ctx, nil)
 	if err != nil {

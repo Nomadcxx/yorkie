@@ -13,6 +13,7 @@ import (
 
 	"github.com/Nomadcxx/yorkie/internal/catalog"
 	"github.com/Nomadcxx/yorkie/internal/downloader"
+	"github.com/Nomadcxx/yorkie/internal/grab"
 	"github.com/Nomadcxx/yorkie/internal/queue"
 	"github.com/Nomadcxx/yorkie/internal/store"
 )
@@ -23,7 +24,9 @@ const usage = `Usage: yorkie [--config PATH] [--env-file PATH] [COMMAND]
   latest [--json] CATEGORY          browse history, lecture, scifi, post-apocalyptic, political, science,
                                     philosophy, general-fiction or action-adventure
   details [--json] SOURCE:ID        show a listed entry (run search or latest first)
-  download --yes [--json] SOURCE:ID submit an entry; abook.link entries are thanked first
+  download --yes [--again] [--json] SOURCE:ID
+                                    submit an entry; abook.link entries are thanked first.
+                                    --again replaces an earlier send that failed or finished
   release --yes SOURCE:ID           clear an unresolved submission after checking the downloader
   queue [--json] [--watch]          show the download queue
   pause [--json] BACKEND:ID         pause one download
@@ -76,6 +79,7 @@ func Run(ctx context.Context, args []string, svc Services, stdout, stderr io.Wri
 	cmd.flags.SetOutput(stderr)
 	cmd.json = cmd.flags.Bool("json", false, "print JSON")
 	yes := cmd.flags.Bool("yes", false, "confirm the action")
+	again := cmd.flags.Bool("again", false, "send an entry that was already sent")
 	watch := cmd.flags.Bool("watch", false, "keep refreshing")
 	if err := cmd.flags.Parse(rest); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -104,7 +108,7 @@ func Run(ctx context.Context, args []string, svc Services, stdout, stderr io.Wri
 			fmt.Fprintln(stderr, "download submits to your downloader and may thank the topic on abook.link. Re-run with --yes to confirm.")
 			return 2
 		}
-		err = download(ctx, cmd, svc, argument, stderr)
+		err = download(ctx, cmd, svc, argument, *again, stderr)
 	case name == "release" && needs(true):
 		if !*yes {
 			fmt.Fprintln(stderr, "Check that the downloader does not have this job, then re-run with --yes.")
@@ -172,7 +176,7 @@ func details(ctx context.Context, cmd command, svc Services, key string) error {
 	})
 }
 
-func download(ctx context.Context, cmd command, svc Services, key string, stderr io.Writer) error {
+func download(ctx context.Context, cmd command, svc Services, key string, again bool, stderr io.Writer) error {
 	id, ok := catalog.ParseIdentity(key)
 	if !ok {
 		return errors.New("entry must be SOURCE:ID")
@@ -180,11 +184,23 @@ func download(ctx context.Context, cmd command, svc Services, key string, stderr
 	if svc.Dispatcher == nil {
 		return errors.New("no downloader is configured")
 	}
-	receipt, err := svc.Dispatcher.Submit(ctx, id)
+	submit := svc.Dispatcher.Submit
+	if again {
+		submit = svc.Dispatcher.Resubmit
+	}
+	receipt, err := submit(grab.With(ctx, func(s grab.Step) {
+		if s.State != grab.Running {
+			fmt.Fprintln(stderr, s.Text)
+		}
+	}), id)
 	if err != nil {
 		return err
 	}
 	return cmd.emit(receipt, func(w io.Writer) {
+		if receipt.Already {
+			fmt.Fprintf(w, "Already sent to %s (%s) as %s. Add --again to send it again.\n", receipt.Backend, receipt.Category, receipt.RemoteID)
+			return
+		}
 		fmt.Fprintf(w, "Submitted to %s (%s) as %s\n", receipt.Backend, receipt.Category, receipt.RemoteID)
 	})
 }

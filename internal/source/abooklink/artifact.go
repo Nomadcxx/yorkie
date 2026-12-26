@@ -7,6 +7,7 @@ import (
 
 	"github.com/Nomadcxx/yorkie/internal/artifact"
 	"github.com/Nomadcxx/yorkie/internal/catalog"
+	"github.com/Nomadcxx/yorkie/internal/grab"
 )
 
 // NZBFinder resolves an unlocked release's search code to validated NZB bytes.
@@ -29,10 +30,13 @@ func (p *Provider) Artifact(ctx context.Context, entry catalog.Entry) (artifact.
 	}
 	defer p.release()
 
+	grab.Report(ctx, "unlock", "Unlocking on abook.link…", grab.Running)
 	unlocked, err := p.postUnlock(ctx, entry.SourceID)
 	if err != nil {
+		grab.Report(ctx, "unlock", "abook.link did not unlock it", grab.Failed)
 		return artifact.Artifact{}, err
 	}
+	grab.Report(ctx, "unlock", "Unlocked on abook.link", grab.Done)
 	search := strings.TrimSpace(unlocked.SearchString)
 	password := strings.TrimSpace(deref(unlocked.Password))
 	data, err := p.finder.Find(ctx, search)

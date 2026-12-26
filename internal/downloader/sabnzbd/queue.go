@@ -177,6 +177,29 @@ func (c *Client) slots(ctx context.Context, mode string) ([]slot, error) {
 		query.Set("limit", "100")
 		query.Set("category", c.category) // history filters by category, the queue by cat
 	}
+	return c.list(ctx, mode, query)
+}
+
+// Find looks one job up in the queue, then the history, whatever category it
+// is in now. A job moving between the two is seen in the second.
+func (c *Client) Find(ctx context.Context, id string) (queue.Item, bool, error) {
+	if !validID(id) {
+		return queue.Item{}, false, errors.New("invalid SABnzbd job ID")
+	}
+	for _, mode := range []string{"queue", "history"} {
+		slots, err := c.list(ctx, mode, url.Values{"cat": {""}, "nzo_ids": {id}})
+		if err != nil {
+			return queue.Item{}, false, err
+		}
+		// Older versions ignore nzo_ids and list everything.
+		if i := slices.IndexFunc(slots, func(s slot) bool { return s.ID == id }); i >= 0 {
+			return c.item(slots[i]), true, nil
+		}
+	}
+	return queue.Item{}, false, nil
+}
+
+func (c *Client) list(ctx context.Context, mode string, query url.Values) ([]slot, error) {
 	body, err := c.read(ctx, mode, query)
 	if err != nil {
 		return nil, err
@@ -231,7 +254,7 @@ func (c *Client) Check(ctx context.Context) error {
 func (c *Client) Add(ctx context.Context, nzb artifact.Artifact) (string, error) {
 	name, data := nzb.Filename, nzb.Bytes
 	if len(data) == 0 || len(data) > 32<<20 {
-		return "", fmt.Errorf("%w: invalid NZB transfer details", downloader.ErrRejected)
+		return "", fmt.Errorf("invalid NZB transfer details; %w", downloader.ErrRejected)
 	}
 	name = path.Base(strings.ReplaceAll(name, "\\", "/"))
 	if !strings.HasSuffix(strings.ToLower(name), ".nzb") || len(name) > 255 || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
@@ -255,12 +278,12 @@ func (c *Client) Add(ctx context.Context, nzb artifact.Artifact) (string, error)
 	}
 	req, err := c.request(ctx, http.MethodPost, "addfile", query, &body)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", downloader.ErrRejected, err)
+		return "", fmt.Errorf("%w; %w", err, downloader.ErrRejected)
 	}
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	response, err := c.http.Send(req, 64<<10)
 	if err != nil {
-		return "", err
+		return "", downloader.SendFailure("SABnzbd", err)
 	}
 	var result struct {
 		Status *bool    `json:"status"`
@@ -270,7 +293,7 @@ func (c *Client) Add(ctx context.Context, nzb artifact.Artifact) (string, error)
 		return "", errors.New("SABnzbd did not confirm the NZB submission")
 	}
 	if !*result.Status {
-		return "", fmt.Errorf("%w: SABnzbd refused the NZB", downloader.ErrRejected)
+		return "", fmt.Errorf("SABnzbd refused the NZB; %w", downloader.ErrRejected)
 	}
 	if len(result.IDs) != 1 || !validID(result.IDs[0]) {
 		return "", errors.New("SABnzbd accepted the NZB without a job ID")
@@ -341,7 +364,9 @@ func (c *Client) request(ctx context.Context, method, mode string, query url.Val
 	query.Set("mode", mode)
 	query.Set("output", "json")
 	query.Set("apikey", c.key)
-	query.Set("cat", c.category)
+	if !query.Has("cat") {
+		query.Set("cat", c.category)
+	}
 	req, err := c.http.Request(ctx, method, "api?"+query.Encode(), body)
 	if err != nil {
 		return nil, err
