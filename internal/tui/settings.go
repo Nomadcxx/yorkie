@@ -583,7 +583,7 @@ func (s settingsModel) doSave(svc Services) tea.Cmd {
 
 // targets lists every testable service the draft mentions.
 func (s settingsModel) targets() []string {
-	out := []string{"abooklink", "audiobookbay", "qbittorrent", "sabnzbd", "audiobookshelf"}
+	out := []string{"abooklink", "easynews", "audiobookbay", "qbittorrent", "sabnzbd", "audiobookshelf"}
 	for _, ix := range s.draft.Indexers {
 		out = append(out, indexerTarget+ix.Name)
 	}

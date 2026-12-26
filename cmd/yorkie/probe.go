@@ -15,6 +15,7 @@ import (
 	"github.com/Nomadcxx/yorkie/internal/config"
 	"github.com/Nomadcxx/yorkie/internal/downloader/qbittorrent"
 	"github.com/Nomadcxx/yorkie/internal/downloader/sabnzbd"
+	"github.com/Nomadcxx/yorkie/internal/nzbsearch"
 	"github.com/Nomadcxx/yorkie/internal/source/abooklink"
 	"github.com/Nomadcxx/yorkie/internal/source/audiobookbay"
 	"github.com/Nomadcxx/yorkie/internal/source/newznab"
@@ -31,7 +32,7 @@ const probeTimeout = 15 * time.Second
 const importTimeout = 20 * time.Second
 
 // probe runs a single service's own health check without building the rest of
-// the runtime. Targets are "abooklink", "audiobookbay", "qbittorrent",
+// the runtime. Targets are "abooklink", "easynews", "audiobookbay", "qbittorrent",
 // "sabnzbd", "audiobookshelf" and "indexer:<name>".
 //
 // Errors come back unchanged — the settings screen reads
@@ -65,6 +66,15 @@ func probe(ctx context.Context, cfg *config.Config, target string) error {
 			return errors.New(`abook.link key can search but cannot unlock; make a "Look up and unlock" key`)
 		}
 		return nil
+	case target == "easynews":
+		if !cfg.EasyNewsEnabled() {
+			return errors.New("EasyNews is not configured")
+		}
+		easy, err := nzbsearch.NewEasyNews(easyNewsURL, cfg.EasyNewsUsername, cfg.EasyNewsPassword)
+		if err != nil {
+			return err
+		}
+		return easy.Check(ctx)
 	case target == "audiobookbay":
 		if strings.TrimSpace(cfg.BayURL) == "" {
 			return fmt.Errorf("AudioBookBay is not configured")

@@ -51,7 +51,16 @@ func TestLiveReadOnly(t *testing.T) {
 		sources = append(sources, bay)
 	}
 	if cfg.AbookEnabled() {
-		finder, err := nzbsearch.New(nzbsearch.NZBIndexURL, nzbsearch.BinsearchURL, nil)
+		var easy *nzbsearch.EasyNews
+		if cfg.EasyNewsEnabled() {
+			if easy, err = nzbsearch.NewEasyNews(nzbsearch.EasyNewsURL, cfg.EasyNewsUsername, cfg.EasyNewsPassword); err != nil {
+				t.Fatal(err)
+			}
+			if err := easy.Check(ctx); err != nil {
+				t.Errorf("easynews: %v", err)
+			}
+		}
+		finder, err := nzbsearch.New(nzbsearch.NZBIndexURL, nzbsearch.BinsearchURL, easy)
 		if err != nil {
 			t.Fatal(err)
 		}

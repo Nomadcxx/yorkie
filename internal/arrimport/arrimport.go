@@ -318,7 +318,7 @@ func Slug(name string, taken []string) string {
 
 // slugClash reports a name Settings could not save: taken or a built-in.
 func slugClash(name string, taken []string) bool {
-	return name == "audiobookbay" || name == "abooklink" || slices.Contains(taken, name)
+	return name == "audiobookbay" || name == "abooklink" || name == "easynews" || slices.Contains(taken, name)
 }
 
 // slugBase normalises a display name to the indexer-name shape config checks.

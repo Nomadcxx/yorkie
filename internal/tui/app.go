@@ -784,6 +784,7 @@ func (m App) sourcesLines() []string {
 		st.accent("Sources"),
 		row("audiobookbay", c.BayURL != "", source("audiobookbay"), ""),
 		row("abooklink", c.AbookEnabled(), source("abooklink"), ""),
+		row("easynews", c.EasyNewsEnabled(), "", "finds older abook.link posts"),
 	}
 	if len(c.Indexers) > 0 {
 		lines = append(lines, st.accent("Indexers"))

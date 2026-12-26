@@ -114,6 +114,9 @@ func pickColour(used map[[3]uint8]bool, n int) config.Colour {
 	return colourRotation[n%len(colourRotation)]
 }
 
+// easyNewsURL is a variable so tests never reach the real service.
+var easyNewsURL = nzbsearch.EasyNewsURL
+
 // services opens the database and builds the shared services for the TUI and
 // CLI. The caller closes DB.
 func services(ctx context.Context, cfg *config.Config) (cli.Services, error) {
@@ -148,7 +151,15 @@ func build(ctx context.Context, cfg *config.Config, db *store.DB) (cli.Services,
 		sources = append(sources, bay)
 	}
 	if cfg.AbookEnabled() {
-		finder, err := nzbsearch.New(nzbsearch.NZBIndexURL, nzbsearch.BinsearchURL, nil)
+		var easy *nzbsearch.EasyNews
+		if cfg.EasyNewsEnabled() {
+			var err error
+			if easy, err = nzbsearch.NewEasyNews(easyNewsURL, cfg.EasyNewsUsername, cfg.EasyNewsPassword); err != nil {
+				return svc, err
+			}
+			svc.Checks = append(svc.Checks, cli.Check{Name: "easynews", Run: easy.Check})
+		}
+		finder, err := nzbsearch.New(nzbsearch.NZBIndexURL, nzbsearch.BinsearchURL, easy)
 		if err != nil {
 			return svc, err
 		}

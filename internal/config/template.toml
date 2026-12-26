@@ -5,6 +5,10 @@
 url = {{quote .AbookURL}}
 api_key = {{quote .AbookAPIKey}}             # a "Look up and unlock" key from your abook.link Security page
 
+[sources.easynews]       # looks up abook.link releases too old for the free indexes
+username = {{quote .EasyNewsUsername}}
+password = {{quote .EasyNewsPassword}}
+
 [sources.audiobookbay]
 url = {{quote .BayURL}}
 username = {{quote .BayUsername}}

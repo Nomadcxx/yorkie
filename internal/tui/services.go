@@ -59,7 +59,7 @@ type Services struct {
 	Open func(string) error
 	// Probe runs one service's connectivity check and returns its error
 	// unchanged, so the settings screen can read the category list an
-	// indexer reports. Targets: "abooklink", "audiobookbay", "qbittorrent",
+	// indexer reports. Targets: "abooklink", "easynews", "audiobookbay", "qbittorrent",
 	// "sabnzbd", "audiobookshelf", "indexer:<name>".
 	Probe func(ctx context.Context, cfg *config.Config, target string) error
 	// Save writes an edited config to disk. When the configuration was

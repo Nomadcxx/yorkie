@@ -106,12 +106,19 @@ func (s settingsModel) envLocked(r settingsRow) (config.EnvOverride, bool) {
 	return o, ok
 }
 
-// sourcesFields edits the two source services.
+// sourcesFields edits the two source services and the EasyNews login that
+// looks up abook.link releases.
 var sourcesFields = []settingsField{
 	envField(fieldText, "abook.link URL", "abooklink", "sources.abooklink.url",
 		func(c *config.Config) string { return c.AbookURL },
 		func(c *config.Config, v string) { c.AbookURL = v }),
 	abookAPIKeyField(),
+	envField(fieldText, "EasyNews username", "easynews", "sources.easynews.username",
+		func(c *config.Config) string { return c.EasyNewsUsername },
+		func(c *config.Config, v string) { c.EasyNewsUsername = v }),
+	envField(fieldSecret, "EasyNews password", "easynews", "sources.easynews.password",
+		func(c *config.Config) string { return c.EasyNewsPassword },
+		func(c *config.Config, v string) { c.EasyNewsPassword = v }),
 	envField(fieldText, "AudioBookBay mirror", "audiobookbay", "sources.audiobookbay.url",
 		func(c *config.Config) string { return c.BayURL },
 		func(c *config.Config, v string) { c.BayURL = v }),
@@ -160,6 +167,13 @@ func lockedNameField() settingsField {
 	f := indexerField(fieldText, "Name",
 		func(ix config.Indexer) string { return ix.Name },
 		func(ix *config.Indexer, v string) { ix.Name = v })
+	// A saved indexer of this name keeps working, so Validate allows it.
+	f.check = func(v string) error {
+		if v == "easynews" {
+			return errors.New("easynews is reserved for the EasyNews login")
+		}
+		return nil
+	}
 	f.locked = func(c, saved *config.Config, ix int) bool {
 		name := c.Indexers[ix].Name
 		return slices.ContainsFunc(saved.Indexers, func(s config.Indexer) bool { return s.Name == name })
@@ -342,6 +356,7 @@ var settingsSections = []struct {
 // serviceNames label the fixed services in the save prompt.
 var serviceNames = map[string]string{
 	"abooklink":      "abook.link",
+	"easynews":       "EasyNews",
 	"audiobookbay":   "AudioBookBay",
 	"qbittorrent":    "qBittorrent",
 	"sabnzbd":        "SABnzbd",
@@ -355,6 +370,8 @@ func serviceSnapshot(c *config.Config, target string) string {
 	switch target {
 	case "abooklink":
 		return strings.Join([]string{c.AbookURL, c.AbookAPIKey}, "\x00")
+	case "easynews":
+		return strings.Join([]string{c.EasyNewsUsername, c.EasyNewsPassword}, "\x00")
 	case "audiobookbay":
 		return strings.Join([]string{c.BayURL, c.BayUsername, c.BayPassword}, "\x00")
 	case "qbittorrent":

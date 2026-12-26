@@ -223,6 +223,9 @@ func (s settingsModel) formLines(width, avail int, st style) []string {
 				lines = append(lines, st.dim(fit("  "+line, width)))
 			}
 		}
+		if r.f != nil && r.f.label == "EasyNews password" {
+			lines = append(lines, st.dim(fit("  finds older abook.link posts", width)))
+		}
 	}
 	from := 0
 	if cursorLine >= avail {

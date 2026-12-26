@@ -249,7 +249,7 @@ func decode(v map[string]string) (*Config, error) {
 			return nil, fmt.Errorf("%s %s", e.variable, err)
 		}
 	}
-	for _, service := range []string{"AUDIOBOOKBAY", "QBITTORRENT", "SABNZBD"} {
+	for _, service := range []string{"EASYNEWS", "AUDIOBOOKBAY", "QBITTORRENT", "SABNZBD"} {
 		if (v[service+"_USERNAME"] == "") != (v[service+"_PASSWORD"] == "") {
 			return nil, fmt.Errorf("%s requires both username and password when using credentials", service)
 		}
@@ -277,6 +277,7 @@ func decode(v map[string]string) (*Config, error) {
 	}
 	cfg := Default()
 	cfg.AbookURL, cfg.AbookAPIKey = v["ABOOKLINK_URL"], v["ABOOKLINK_API_KEY"]
+	cfg.EasyNewsUsername, cfg.EasyNewsPassword = v["EASYNEWS_USERNAME"], v["EASYNEWS_PASSWORD"]
 	cfg.BayURL, cfg.BayUsername, cfg.BayPassword = v["AUDIOBOOKBAY_URL"], v["AUDIOBOOKBAY_USERNAME"], v["AUDIOBOOKBAY_PASSWORD"]
 	cfg.QBittorrentURL, cfg.QBittorrentUsername, cfg.QBittorrentPassword = v["QBITTORRENT_URL"], v["QBITTORRENT_USERNAME"], v["QBITTORRENT_PASSWORD"]
 	cfg.SABnzbdURL, cfg.SABnzbdAPIKey, cfg.SABnzbdUsername, cfg.SABnzbdPassword = v["SABNZBD_URL"], v["SABNZBD_API_KEY"], v["SABNZBD_USERNAME"], v["SABNZBD_PASSWORD"]

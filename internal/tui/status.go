@@ -152,7 +152,7 @@ func center(s string, width int) string {
 	return strings.Repeat(" ", max((width-cells(s))/2, 0)) + s
 }
 
-var displayNames = map[string]string{"audiobookbay": "AudioBookBay", "abooklink": "abook.link", "althub": "altHUB", "nzbgeek": "NZBgeek", "dognzb": "DOGnzb", "qbittorrent": "qBittorrent", "sabnzbd": "SABnzbd"}
+var displayNames = map[string]string{"audiobookbay": "AudioBookBay", "abooklink": "abook.link", "easynews": "EasyNews", "althub": "altHUB", "nzbgeek": "NZBgeek", "dognzb": "DOGnzb", "qbittorrent": "qBittorrent", "sabnzbd": "SABnzbd"}
 
 // displayName is a source or downloader as the user knows it.
 func (m App) displayName(name string) string {
