@@ -115,6 +115,10 @@ focused panel bright and the other muted. Narrower terminals open details on
 their own screen. Colours use 256-palette values or hex, so they look the
 same whatever palette your terminal theme sets. Settings → Theme changes them.
 
+While Yorkie sends or follows a download, a line above the key hints shows the
+current step, then a progress bar, on every tab. Details list each step, such
+as which index had the release. A failure stays there until your next download.
+
 Covers render inline with Kitty graphics in Ghostty and Kitty, outside tmux.
 Elsewhere, and under `NO_COLOR`, details show the cover URL and `c` opens it.
 When an entry lacks a cover, author, narrator or description, Yorkie sends
