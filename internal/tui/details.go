@@ -84,13 +84,14 @@ func (m *App) detailLines(width, height int) []string {
 	}
 	add("Category", strings.Join(categories, ", "))
 	switch {
-	case e.DownloadedAt != nil:
-		add("Status", st.good("downloaded "+e.DownloadedAt.Local().Format(time.DateOnly)))
 	case m.results.submitting[e.Key()]:
 		add("Status", st.warn("sending…"))
+	case e.DownloadedAt != nil:
+		add("Status", st.good("downloaded "+e.DownloadedAt.Local().Format(time.DateOnly)))
 	case e.IsNew():
 		add("Status", st.accent("new"))
 	}
+	meta = append(meta, m.grabSteps(e.Key(), textWidth)...)
 
 	var top []string
 	if beside {

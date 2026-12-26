@@ -36,10 +36,12 @@ const (
 )
 
 type Item struct {
-	Backend       string        `json:"backend"`
-	ID            string        `json:"id"`
-	Title         string        `json:"title"`
-	State         string        `json:"state"`
+	Backend string `json:"backend"`
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	State   string `json:"state"`
+	// Stage names the work after the download, such as "unpacking".
+	Stage         string        `json:"stage,omitempty"`
 	Complete      bool          `json:"complete"`
 	Progress      *float64      `json:"progress,omitempty"`
 	BytesTotal    *int64        `json:"bytes_total,omitempty"`
@@ -291,6 +293,22 @@ func truncate(s string, limit int) string {
 	return s
 }
 
+// ETAText is a remaining time in its two largest units.
+func ETAText(seconds int64) string {
+	switch {
+	case seconds < 0:
+		return ""
+	case seconds >= 100*24*3600:
+		return "∞"
+	case seconds < 60:
+		return fmt.Sprintf("%ds", seconds)
+	case seconds < 3600:
+		return fmt.Sprintf("%dm%02ds", seconds/60, seconds%60)
+	default:
+		return fmt.Sprintf("%dh%02dm", seconds/3600, seconds%3600/60)
+	}
+}
+
 // Text is the shared human-readable queue view.
 func (s Snapshot) Text() string {
 	var out strings.Builder
@@ -301,6 +319,17 @@ func (s Snapshot) Text() string {
 	}
 	for _, item := range s.Items {
 		status := item.State
+		if item.Stage != "" {
+			status = item.Stage
+		}
+		if item.Progress != nil && !item.Complete && item.State != Failed {
+			status += fmt.Sprintf(" %.0f%%", min(max(*item.Progress, 0), 1)*100)
+		}
+		if item.ETASeconds != nil && item.State == Downloading {
+			if eta := ETAText(*item.ETASeconds); eta != "" {
+				status += ", " + eta + " left"
+			}
+		}
 		switch item.LibraryStatus {
 		case LibraryPending:
 			status = "Complete, awaiting Audiobookshelf"

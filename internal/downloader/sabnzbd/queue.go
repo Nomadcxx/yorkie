@@ -91,12 +91,19 @@ func (s slot) category() string {
 	return s.Cat
 }
 
+// stages names SABnzbd's work after the last article, by lower-case status.
+var stages = map[string]string{
+	"checking": "checking", "quickcheck": "checking", "verifying": "verifying", "repairing": "repairing",
+	"fetching": "fetching", "extracting": "unpacking", "moving": "moving", "running": "running script",
+}
+
 func (c *Client) item(s slot) queue.Item {
 	item := queue.Item{ID: s.ID, Title: s.Name, Category: s.category()}
 	if item.Title == "" {
 		item.Title = s.Filename
 	}
 	status := strings.ToLower(s.Status)
+	item.Stage = stages[status]
 	if s.history {
 		switch status {
 		case "completed":

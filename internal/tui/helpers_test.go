@@ -61,8 +61,22 @@ func (f *fakeCatalog) Statuses(context.Context) (map[string]catalog.SourceStatus
 }
 
 type fakeDispatcher struct {
-	mu    sync.Mutex
-	calls []catalog.Identity
+	mu       sync.Mutex
+	calls    []catalog.Identity
+	resent   []catalog.Identity
+	previous downloader.Previous
+	checkErr error
+}
+
+func (f *fakeDispatcher) Status(context.Context, catalog.Identity) (downloader.Previous, error) {
+	return f.previous, f.checkErr
+}
+
+func (f *fakeDispatcher) Resubmit(_ context.Context, id catalog.Identity) (downloader.Receipt, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.resent = append(f.resent, id)
+	return downloader.Receipt{Backend: "qbittorrent", RemoteID: "hash", Category: "AUDIOBOOK"}, nil
 }
 
 func (f *fakeDispatcher) Submit(_ context.Context, id catalog.Identity) (downloader.Receipt, error) {

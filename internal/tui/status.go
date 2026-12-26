@@ -8,6 +8,7 @@ import (
 	terminal "github.com/charmbracelet/x/ansi"
 
 	"github.com/Nomadcxx/yorkie/internal/config"
+	"github.com/Nomadcxx/yorkie/internal/queue"
 )
 
 // greySGR is the mid-grey of secondary text (xterm 245). It is not themed.
@@ -220,20 +221,7 @@ func speedText(bps *int64) string {
 	return bytesText(*bps) + "/s"
 }
 
-func etaText(seconds int64) string {
-	switch {
-	case seconds < 0:
-		return ""
-	case seconds >= 100*24*3600:
-		return "∞"
-	case seconds < 60:
-		return fmt.Sprintf("%ds", seconds)
-	case seconds < 3600:
-		return fmt.Sprintf("%dm%02ds", seconds/60, seconds%60)
-	default:
-		return fmt.Sprintf("%dh%02dm", seconds/3600, seconds%3600/60)
-	}
-}
+func etaText(seconds int64) string { return queue.ETAText(seconds) }
 
 // progressBar draws a width-cell bar filled to fraction in the accent colour,
 // plain when the terminal has no colour or the row is selected.

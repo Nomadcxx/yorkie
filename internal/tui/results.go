@@ -14,6 +14,7 @@ import (
 
 	"github.com/Nomadcxx/yorkie/internal/catalog"
 	"github.com/Nomadcxx/yorkie/internal/cover"
+	"github.com/Nomadcxx/yorkie/internal/downloader"
 )
 
 // CoverID is the single Kitty image slot; a new cover replaces the old one.
@@ -41,7 +42,9 @@ type resultsModel struct {
 	scroll  int
 
 	// confirm is the entry a pending download prompt names.
-	confirm    *catalog.Entry
+	confirm *catalog.Entry
+	// previous is what became of an earlier send of the confirm entry.
+	previous   downloader.Previous
 	submitting map[string]bool
 
 	cover     coverState

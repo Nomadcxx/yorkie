@@ -26,8 +26,55 @@ func (m App) askDownload() (App, tea.Cmd) {
 	case m.results.submitting[e.Key()]:
 		return m.notify("Already sending this entry")
 	}
-	m.results.confirm = &e
+	ctx, dispatcher := m.ctx, m.svc.Dispatcher
+	return m, func() tea.Msg {
+		previous, err := dispatcher.Status(ctx, e.Identity)
+		return statusMsg{key: e.Key(), previous: previous, err: err}
+	}
+}
+
+// statusMsg says what became of an earlier send of the entry d was pressed on.
+type statusMsg struct {
+	key      string
+	previous downloader.Previous
+	err      error
+}
+
+// statusKnown opens the prompt, unless the user has moved on.
+func (m App) statusKnown(msg statusMsg) (App, tea.Cmd) {
+	e, ok := m.results.current()
+	if !ok || e.Key() != msg.key || m.screen != screenResults || m.editing || m.results.confirm != nil || m.results.submitting[msg.key] {
+		return m, nil
+	}
+	backend := m.displayName(msg.previous.Backend)
+	switch {
+	case msg.err != nil && msg.previous.Backend == "":
+		return m.notify("Download failed: " + msg.err.Error())
+	case msg.err != nil:
+		return m.notify("Could not check " + backend + "; nothing was sent")
+	case msg.previous.State == downloader.Active:
+		return m.notify("Already downloading in " + backend)
+	}
+	m.results.confirm, m.results.previous = &e, msg.previous
 	return m, nil
+}
+
+// resendNote explains an earlier send, or is empty for a first one.
+func (m App) resendNote() string {
+	backend := m.displayName(m.results.previous.Backend)
+	switch m.results.previous.State {
+	case downloader.Held:
+		return "Yorkie could not confirm the last send. Check " + backend + " first."
+	case downloader.FailedJob:
+		return "This failed in " + backend + "."
+	case downloader.Finished:
+		return backend + " already finished this."
+	case downloader.Gone:
+		return backend + " no longer lists this."
+	case downloader.Elsewhere:
+		return "This was sent to a different downloader setup."
+	}
+	return ""
 }
 
 // confirmPrompt names the target downloader and the account-side action.
@@ -37,11 +84,15 @@ func (m App) confirmPrompt() []string {
 	if e.Kind == catalog.KindNZB {
 		target = fmt.Sprintf("to SABnzbd (%s)", m.config.SABnzbdCategory)
 	}
-	keys := "y download · any other key cancels"
-	if e.Source == "abooklink" {
-		return prompt(m.width, "Download", e.Title, target, "This thanks the topic on abook.link if it is still locked.", keys)
+	verb, keys := "Download", "y download · any other key cancels"
+	var notes []string
+	if note := m.resendNote(); note != "" {
+		verb, keys, notes = "Send again", "y send again · any other key cancels", []string{note}
 	}
-	return prompt(m.width, "Download", e.Title, target, keys)
+	if e.Source == "abooklink" {
+		notes = append(notes, "This thanks the topic on abook.link if it is still locked.")
+	}
+	return prompt(m.width, verb, e.Title, target, append(notes, keys)...)
 }
 
 func (m App) answerDownload(key string) (App, tea.Cmd) {
@@ -59,19 +110,18 @@ func (m App) answerDownload(key string) (App, tea.Cmd) {
 		m.results.submitting = map[string]bool{}
 	}
 	m.results.submitting[id] = true
-	ctx, dispatcher := m.ctx, m.svc.Dispatcher
-	submit := func() tea.Msg {
-		receipt, err := dispatcher.Submit(ctx, e.Identity)
-		return submittedMsg{key: id, receipt: receipt, err: err}
+	submit := m.svc.Dispatcher.Submit
+	if m.results.previous.State != downloader.NotSent {
+		submit = m.svc.Dispatcher.Resubmit
 	}
-	m, toast := m.notify("Sending " + e.Title + "…")
-	return m, tea.Batch(toast, submit)
+	return m.startGrab(e, submit)
 }
 
 func (m App) submitted(msg submittedMsg) (App, tea.Cmd) {
 	delete(m.results.submitting, msg.key)
+	m, note := m.grabSent(msg)
 	if msg.err != nil {
-		return m.notify("Download failed: " + msg.err.Error())
+		return m, note
 	}
 	for i := range m.results.entries {
 		if m.results.entries[i].Key() == msg.key && m.results.entries[i].DownloadedAt == nil {
@@ -79,7 +129,6 @@ func (m App) submitted(msg submittedMsg) (App, tea.Cmd) {
 			m.results.entries[i].DownloadedAt = &now
 		}
 	}
-	m, toast := m.notify(fmt.Sprintf("Sent to %s (%s) as %s", m.displayName(msg.receipt.Backend), msg.receipt.Category, msg.receipt.RemoteID))
 	m, poll := m.poll()
-	return m, tea.Batch(toast, poll)
+	return m, tea.Batch(note, poll)
 }

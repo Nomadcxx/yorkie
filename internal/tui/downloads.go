@@ -70,8 +70,9 @@ func (m App) queueUpdated(s queue.Snapshot) (App, tea.Cmd) {
 	m.polling = false
 	m.pollGeneration++
 	m.downloads.apply(s)
+	m, note := m.followGrabs(s)
 	generation := m.pollGeneration
-	return m, tea.Tick(pollInterval(s), func(time.Time) tea.Msg { return queueTickMsg{generation} })
+	return m, tea.Batch(note, tea.Tick(pollInterval(s), func(time.Time) tea.Msg { return queueTickMsg{generation} }))
 }
 
 // apply keeps a stale backend's previous rows when the new snapshot has none.
@@ -312,7 +313,13 @@ func (m *App) downloadsLines(width, height int) []string {
 	}
 
 	rows := d.visible()
-	space := max(height-len(lines), 1)
+	// Wide rows carry their own failure text; narrow ones show the selected
+	// row's under the list.
+	var reason []string
+	if item, ok := d.current(); ok && item.Error != "" && width < 100 {
+		reason = wrapLines(item.Error, max(width, 1), 2)
+	}
+	space := max(height-len(lines)-len(reason), 1)
 	if d.cursor < d.offset {
 		d.offset = d.cursor
 	}
@@ -323,6 +330,9 @@ func (m *App) downloadsLines(width, height int) []string {
 	for i := d.offset; i < min(len(rows), d.offset+space); i++ {
 		row := m.queueRow(rows[i], width, i == d.cursor)
 		lines = append(lines, row)
+	}
+	for _, line := range reason {
+		lines = append(lines, st.bad(line))
 	}
 	return lines
 }
@@ -335,6 +345,9 @@ func (m App) queueRow(item queue.Item, width int, selected bool) string {
 	}
 	backend := map[string]string{"qbittorrent": "qB ", "sabnzbd": "SAB"}[item.Backend]
 	state := item.State
+	if item.Stage != "" {
+		state = item.Stage
+	}
 	if lib := libraryText(item.LibraryStatus, width < 100); lib != "" {
 		state = lib
 	}
@@ -364,7 +377,25 @@ func (m App) queueRow(item queue.Item, width int, selected bool) string {
 		tail := fit(state, 18) + " " + fit(bar, 12) + " " + fit(pct, 4) + " " + fit(size, 9) + " " + fit(strings.Join(speeds, " "), 24) + " " + fit(eta, 6)
 		cols = []string{prefix + backend + " ", fit(item.Title, width-cells(prefix)-4-cells(tail)-1), " ", tail}
 	} else {
-		tail := fit(state, 12) + " " + fit(pct, 4)
+		// Narrow rows keep the bar and percentage; the narrowest give up the
+		// state for them while a job is under way.
+		tail := fit(state, 12)
+		size := 6
+		if width < 60 {
+			tail, size = "", 4
+		}
+		switch {
+		case item.Progress != nil && !item.Complete:
+			tail = strings.TrimSpace(tail)
+			if width >= 60 {
+				tail = fit(state, 12) + " "
+			}
+			tail += st.progressBar(*item.Progress, size, selected) + " " + fit(pct, 4)
+		case width < 60:
+			tail = fit(state, 11)
+		default:
+			tail += " " + fit("", size+2) + " " + fit(pct, 4)
+		}
 		cols = []string{prefix + backend + " ", fit(item.Title, width-cells(prefix)-4-cells(tail)-1), " ", tail}
 	}
 	row := fit(strings.Join(cols, ""), width)

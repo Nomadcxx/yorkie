@@ -11,6 +11,7 @@ import (
 	"github.com/Nomadcxx/yorkie/internal/catalog"
 	"github.com/Nomadcxx/yorkie/internal/config"
 	"github.com/Nomadcxx/yorkie/internal/cover"
+	"github.com/Nomadcxx/yorkie/internal/grab"
 	terminal "github.com/charmbracelet/x/ansi"
 )
 
@@ -60,6 +61,12 @@ type App struct {
 	// discarding holds a quit from any screen that waits for y while the
 	// Settings draft is dirty.
 	discarding bool
+
+	// grabs are the confirmed downloads still being sent or followed, oldest
+	// first. spinAt is the spinner frame while spinning.
+	grabs    []grabJob
+	spinning bool
+	spinAt   int
 
 	polling        bool
 	pollGeneration int
@@ -278,6 +285,13 @@ func (m App) update(msg tea.Msg) (App, tea.Cmd) {
 		r.cover = coverState{key: msg.key, img: msg.img}
 		cmd := m.transmitCover()
 		return m, cmd
+	case statusMsg:
+		return m.statusKnown(msg)
+	case grabStepMsg:
+		m = m.editGrab(msg.key, func(g *grabJob) { g.steps = grab.Merge(g.steps, msg.step) })
+		return m, waitGrab(msg.next)
+	case spinMsg:
+		return m.spun()
 	case submittedMsg:
 		return m.submitted(msg)
 	case queueMsg:
@@ -597,9 +611,19 @@ func (m App) hints() string {
 	return strings.Join(shown, "  ")
 }
 
-// footer is the status area: a prompt of up to three lines, a toast or the
-// hint line.
+// footer is the status area under the body, with the grab line above it on
+// every screen while a download is being sent or followed.
 func (m App) footer() []string {
+	lines := m.statusLines()
+	if line := m.grabLine(m.width); line != "" {
+		lines = append([]string{line}, lines...)
+	}
+	return lines
+}
+
+// statusLines is a prompt of up to three lines, a toast or the
+// hint line.
+func (m App) statusLines() []string {
 	st := m.style()
 	var lines []string
 	switch {

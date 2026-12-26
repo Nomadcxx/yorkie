@@ -166,6 +166,14 @@ func (d heldDispatcher) Submit(ctx context.Context, _ catalog.Identity) (downloa
 	return downloader.Receipt{}, ctx.Err()
 }
 
+func (heldDispatcher) Status(context.Context, catalog.Identity) (downloader.Previous, error) {
+	return downloader.Previous{}, nil
+}
+
+func (d heldDispatcher) Resubmit(ctx context.Context, id catalog.Identity) (downloader.Receipt, error) {
+	return d.Submit(ctx, id)
+}
+
 // M11: q asks before quitting while a submission is in flight; Ctrl+C does not.
 func TestQuitAsksDuringSubmission(t *testing.T) {
 	held := heldDispatcher{block: make(chan struct{})}

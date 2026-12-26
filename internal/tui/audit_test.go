@@ -184,8 +184,8 @@ func TestSendingWording(t *testing.T) {
 	h := newHarness(t, 200, entry("a", "First"))
 	h.model = h.app().WithServices(h.app().ctx, Services{Catalog: h.catalog, Dispatcher: held, Queue: h.queue})
 	h.browse(catalog.History, "d", "y")
-	if !strings.Contains(footer(h.view(), 1), "Sending First…") {
-		t.Fatalf("toast: %q", footer(h.view(), 1))
+	if line := h.app().grabLine(200); !strings.Contains(line, "First  Sending…") || !strings.Contains(h.view(), line) {
+		t.Fatalf("grab line %q in:\n%s", line, h.view())
 	}
 	h.press("enter")
 	if !strings.Contains(h.view(), "sending…") {

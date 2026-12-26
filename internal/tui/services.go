@@ -25,6 +25,8 @@ type Catalog interface {
 
 type Dispatcher interface {
 	Submit(context.Context, catalog.Identity) (downloader.Receipt, error)
+	Status(context.Context, catalog.Identity) (downloader.Previous, error)
+	Resubmit(context.Context, catalog.Identity) (downloader.Receipt, error)
 }
 
 type Queue interface {
