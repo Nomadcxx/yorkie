@@ -102,6 +102,17 @@ func TestEasyNewsTakesNewestMatchingSet(t *testing.T) {
 	}
 }
 
+func TestEasyNewsSkipsThePostedNZB(t *testing.T) {
+	var forms []map[string][]string
+	page := easyPage(strings.Replace(easyFile("n", code, "N"), ".rar", ".nzb", 1), easyFile("book", code, "B"))
+	if _, err := easyServer(t, page, nzb, &forms).find(context.Background(), code); err != nil {
+		t.Fatal(err)
+	}
+	if got := forms[0]["0&sig="+easySig]; len(got) != 1 || !strings.HasPrefix(got[0], "book|") {
+		t.Fatalf("fetched %q", got)
+	}
+}
+
 func TestEasyNewsFailureFallsThrough(t *testing.T) {
 	for want, handler := range map[string]http.HandlerFunc{
 		"login refused":       func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(401) },

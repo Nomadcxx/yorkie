@@ -86,7 +86,9 @@ func (k *NZBKing) find(ctx context.Context, code string) ([]byte, error) {
 func (k *NZBKing) search(ctx context.Context, code string) (*goquery.Document, error) {
 	k.login.Lock()
 	defer k.login.Unlock()
-	reference := "/search/?" + url.Values{"q": {code}}.Encode()
+	// Quoted, because a code may be "abook.link - <token>", and NZBKing reads
+	// a bare dash as "without the next word".
+	reference := "/search/?" + url.Values{"q": {`"` + strings.ReplaceAll(code, `"`, " ") + `"`}}.Encode()
 	doc, err := k.page(ctx, reference)
 	if err != nil {
 		return nil, err

@@ -83,13 +83,15 @@ func (r easyRow) valid() bool {
 		!strings.ContainsFunc(id, unicode.IsControl) && !strings.ContainsFunc(sig, unicode.IsControl)
 }
 
-// easySets groups rows by set in reply order, which is newest first.
+// easySets groups rows by set in reply order, which is newest first. It drops
+// NZB files: uploaders often post a release's NZB after the release, and that
+// newer set holds no book.
 func easySets(rows []easyRow) [][]easyRow {
 	var sets [][]easyRow
 	at := map[string]int{}
 	for _, row := range rows {
 		id := row.text("19")
-		if id == "" {
+		if id == "" || strings.EqualFold(row.text("11"), ".nzb") {
 			continue
 		}
 		i, ok := at[id]

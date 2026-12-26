@@ -65,6 +65,9 @@ func (s *kingSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case r.URL.Path == "/search/":
 		page := s.results
+		if q := r.URL.Query().Get("q"); strings.Contains(q, " - ") && !(strings.HasPrefix(q, `"`) && strings.HasSuffix(q, `"`)) {
+			page = kingRow("000000000000000000000009", "Unrelated", "1/1") // a bare dash excludes the code
+		}
 		if page != kingNone && page != "" && page[0] != '!' {
 			page = `<form id="nzblist"><div class='search-results'><div class='search-result'><div class='search-subject-hdr'>Subject</div></div>` + page + `</div></form>`
 		}
@@ -104,6 +107,15 @@ func TestNZBKingSignsInWhenNeeded(t *testing.T) {
 		if site.signIns != want {
 			t.Fatalf("lookup %d: %d sign-ins, want %d", i, site.signIns, want)
 		}
+	}
+}
+
+// Some codes are "abook.link - <token>"; the dash must not exclude the token.
+func TestNZBKingQuotesTheCode(t *testing.T) {
+	const dashed = "abook.link - " + code
+	site := &kingSite{results: kingRow(kingHit, dashed+` - [02/14] - &quot;`+code, "726/726")}
+	if data, err := site.client(t, kingPass).find(context.Background(), dashed); err != nil || string(data) != nzb {
+		t.Fatal(err)
 	}
 }
 
