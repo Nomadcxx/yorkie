@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Nomadcxx/yorkie/internal/artifact"
+	"github.com/Nomadcxx/yorkie/internal/catalog"
 	"github.com/Nomadcxx/yorkie/internal/downloader"
 	"github.com/Nomadcxx/yorkie/internal/httpx"
 	"github.com/Nomadcxx/yorkie/internal/queue"
@@ -259,7 +260,7 @@ func (c *Client) Check(ctx context.Context) error {
 // Add uploads an NZB once. Only an explicit refusal is ErrRejected; any other
 // failure leaves the outcome unknown.
 func (c *Client) Add(ctx context.Context, nzb artifact.Artifact) (string, error) {
-	name, data := nzb.Filename, nzb.Bytes
+	name, data := nzb.Filename, artifact.UTF8NZB(nzb.Bytes)
 	if len(data) == 0 || len(data) > 32<<20 {
 		return "", fmt.Errorf("invalid NZB transfer details; %w", downloader.ErrRejected)
 	}
@@ -295,12 +296,24 @@ func (c *Client) Add(ctx context.Context, nzb artifact.Artifact) (string, error)
 	var result struct {
 		Status *bool    `json:"status"`
 		IDs    []string `json:"nzo_ids"`
+		Error  any      `json:"error"`
 	}
 	if json.Unmarshal(response, &result) != nil || result.Status == nil {
 		return "", errors.New("SABnzbd did not confirm the NZB submission")
 	}
 	if !*result.Status {
-		return "", fmt.Errorf("SABnzbd refused the NZB; %w", downloader.ErrRejected)
+		reason, _ := result.Error.(string)
+		reason = strings.Join(strings.Fields(catalog.CleanText(reason, 120)), " ")
+		// The reason reaches the screen, so drop one that echoes a secret.
+		for _, secret := range []string{nzb.Password, c.key, c.user, c.password} {
+			if secret != "" && strings.Contains(reason, secret) {
+				reason = ""
+			}
+		}
+		if reason != "" {
+			reason = " (" + reason + ")"
+		}
+		return "", fmt.Errorf("SABnzbd refused the NZB%s; %w", reason, downloader.ErrRejected)
 	}
 	if len(result.IDs) != 1 || !validID(result.IDs[0]) {
 		return "", errors.New("SABnzbd accepted the NZB without a job ID")

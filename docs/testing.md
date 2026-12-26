@@ -13,7 +13,7 @@ make race     # race detector, one package at a time
 
 1. `latest` returns the entry and `details` gives a description and cover, marking the entry seen.
 2. Discovery and details never thank the topic. The confirmed download thanks it exactly once (abook.link).
-3. The backend receives the exact artifact, with category `AUDIOBOOK` or `audio`; SABnzbd also gets the archive password.
+3. The backend receives the exact artifact (a Latin-1 NZB is converted to UTF-8 first), with category `AUDIOBOOK` or `audio`; SABnzbd also gets the archive password.
 4. The remote ID (infohash or `nzo_id`) appears in `queue --json`. Pause and resume reach only that ID.
 5. A completed job stays `pending` until Audiobookshelf confirms an exact book or playable track path, then becomes `available`.
 6. No output contains credentials, cookies, the archive password, artifact URLs or storage paths.

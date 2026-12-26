@@ -222,7 +222,8 @@ func (w *world) sab(rw http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			data, _ = io.ReadAll(file)
 		}
-		if string(data) != nzbXML || q.Get("password") != archivePW {
+		// The indexer serves Latin-1; downloaders are always sent UTF-8.
+		if string(data) != strings.Replace(nzbXML, "iso-8859-1", "UTF-8", 1) || q.Get("password") != archivePW {
 			w.t.Error("SABnzbd received a different NZB or password")
 		}
 		w.record(&w.added, "sabnzbd:"+q.Get("cat"))

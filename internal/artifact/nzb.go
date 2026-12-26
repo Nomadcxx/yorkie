@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -17,6 +18,27 @@ var (
 	// subsets and entity declarations are never accepted.
 	nzbDTD = regexp.MustCompile(`^DOCTYPE\s+nzb\s+(?:SYSTEM\s+|PUBLIC\s+(?:"[^"]*"|'[^']*')\s+)(?:"[^"<>\[\]]+"|'[^'<>\[\]]+')\s*$`)
 )
+
+// xmlEncoding finds the encoding an XML declaration names.
+var xmlEncoding = regexp.MustCompile(`^<\?xml[^>]*\sencoding\s*=\s*["']([A-Za-z0-9._-]+)["']`)
+
+// UTF8NZB rewrites an NZB declared as Latin-1 to UTF-8, because some
+// downloaders read nothing else. Any other document is returned unchanged.
+func UTF8NZB(data []byte) []byte {
+	at := xmlEncoding.FindSubmatchIndex(data)
+	if at == nil {
+		return data
+	}
+	text, err := latin1(string(data[at[2]:at[3]]), bytes.NewReader(data[at[3]:]))
+	if err != nil {
+		return data
+	}
+	rest, err := io.ReadAll(text)
+	if err != nil {
+		return data
+	}
+	return slices.Concat(data[:at[2]], []byte("UTF-8"), rest)
+}
 
 func ValidateNZB(data []byte, maxBytes int64) error {
 	if len(data) == 0 || int64(len(data)) > min(maxBytes, NZBLimit) {
