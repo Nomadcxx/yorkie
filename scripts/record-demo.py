@@ -233,6 +233,12 @@ def capture(work, env, config):
                 DemoService.stage = "indexed"
                 remote("send-key", "r")
                 frame("library", "In library", 3500)
+                remote("send-key", "f5")
+                remote("send-key", "down")
+                remote("send-key", "down")
+                frame("settings", "esc home", 1800)
+                remote("send-key", "right")
+                frame("settings-form", "The Web UI address", 3000)
                 if not DemoService.submitted:
                     raise RuntimeError("Demo downloader did not receive the fixture torrent")
             except RuntimeError:
