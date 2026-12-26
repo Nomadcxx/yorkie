@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -800,20 +801,20 @@ func (m *installer) bad(text string) string    { return m.sgr(sgrBad, text) }
 // View renders the current screen: the header block, then the page.
 func (m *installer) View() tea.View {
 	header := m.header()
-	lines := make([]string, 0, len(header)+len(m.body())+1)
-	lines = append(lines, header...)
-	lines = append(lines, "")
-	lines = append(lines, m.body()...)
-	if len(lines) > m.height {
-		lines = lines[:m.height]
+	var body []string
+	for _, line := range m.body() {
+		body = append(body, splitWide(line, m.width)...)
 	}
-	wrapped := make([]string, 0, len(lines))
-	for _, line := range lines {
-		wrapped = append(wrapped, splitWide(line, m.width)...)
+	// What the page says matters more than the art: a page too tall to sit
+	// under it gets the one-line title instead.
+	if len(header)+1+len(body) > m.height {
+		header = []string{ansi.Wordmark}
 	}
+	wrapped := slices.Concat(header, []string{""}, body)
 	if len(wrapped) > m.height {
 		wrapped = wrapped[:m.height]
 	}
+	m.startLine = len(header) + 1 + 3 // the prefix is the fourth body line
 	v := tea.NewView(strings.Join(wrapped, "\n"))
 	v.AltScreen = true
 	if m.screen == screenPrefix {
@@ -899,7 +900,6 @@ func (m *installer) body() []string {
 			"    " + m.prefix,
 			"",
 		}
-		m.startLine = len(m.header()) + 1 + 3
 		if m.prefixErr != "" {
 			lines = append(lines, m.bad(m.prefixErr), "")
 		}

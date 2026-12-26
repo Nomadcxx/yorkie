@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/Nomadcxx/yorkie/internal/ansi"
 	terminal "github.com/charmbracelet/x/ansi"
 
 	"github.com/Nomadcxx/yorkie/internal/install"
@@ -233,6 +234,27 @@ func TestInstallRunsTasksInOrder(t *testing.T) {
 	}
 	if m.ExitCode() != 0 {
 		t.Errorf("ExitCode() = %d, want 0", m.ExitCode())
+	}
+}
+
+// A page too tall to sit under the art keeps all of its text and shows the
+// one-line title instead, as on a failure with long paths.
+func TestTallPageDropsTheArt(t *testing.T) {
+	d, home := testDirs(t)
+	m := newInstaller(happySteps(&recorder{}, home), options{source: ".", dirs: d, version: "dev", noColor: true})
+	startModel(t, m)
+	if view := strings.Join(plain(m), "\n"); !strings.Contains(view, "█") {
+		t.Fatalf("no art above a short page:\n%s", view)
+	}
+	m.screen, m.failed = screenTasks, true
+	m.errText = strings.Repeat("a long path and its reason ", 12)
+	m.logPath = "/" + strings.Repeat("deep/", 30) + "install.log"
+	view := strings.Join(plain(m), "\n")
+	if !shows(view, m.logPath) || strings.Contains(view, "█") || !strings.HasPrefix(view, ansi.Wordmark) {
+		t.Fatalf("the art crowded out the log path:\n%s", view)
+	}
+	if n := len(plain(m)); n > m.height {
+		t.Fatalf("%d lines on a %d-line terminal", n, m.height)
 	}
 }
 
