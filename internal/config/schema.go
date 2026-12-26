@@ -281,7 +281,7 @@ func (c *Config) Validate() error {
 		{"downloaders.sabnzbd.url", c.SABnzbdURL},
 		{"library.audiobookshelf.url", c.AudiobookshelfURL},
 	} {
-		if err := checkEndpoint(e.value); err != nil {
+		if err := CheckEndpoint(e.value); err != nil {
 			return fmt.Errorf("%s %s", e.key, err)
 		}
 	}
@@ -318,7 +318,7 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("indexers[%d].name duplicates an earlier indexer", i)
 			}
 		}
-		if err := checkEndpoint(ix.URL); err != nil {
+		if err := CheckEndpoint(ix.URL); err != nil {
 			return fmt.Errorf("indexers[%d].url %s", i, err)
 		}
 		if (ix.URL == "") != (ix.APIKey == "") {
@@ -387,9 +387,9 @@ func (c *Config) Validate() error {
 // binding is one rebindable action and its key.
 type binding struct{ name, key string }
 
-// checkEndpoint is today's URL rule: an absolute HTTP(S) endpoint with no
+// CheckEndpoint is today's URL rule: an absolute HTTP(S) endpoint with no
 // credentials, query or fragment.
-func checkEndpoint(value string) error {
+func CheckEndpoint(value string) error {
 	if value == "" {
 		return nil
 	}

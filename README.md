@@ -2,7 +2,7 @@
 
 Audiobook search and download tracking for the terminal, written in Go with the Bubble Tea framework.
 
-<img src="docs/showcase.webp" alt="Yorkie searches for Jules Verne, opens an audiobook with its cover, confirms a qBittorrent submission, and tracks it until Audiobookshelf lists it." width="100%">
+<img src="docs/showcase.webp" alt="Yorkie searches for Jules Verne, opens an audiobook with its cover, confirms a qBittorrent submission, tracks it until Audiobookshelf lists it, and opens Settings." width="100%">
 
 The tour uses sample entries and local stand-ins for the services.
 
@@ -92,7 +92,7 @@ Press `F5` to return to Settings.
 | Key | Action |
 | --- | --- |
 | F1–F5 | Home, Results, Downloads, Sources, Settings |
-| Tab / Shift+Tab | Move focus on Home and between the Results panels; cycle Downloads and Sources |
+| Tab / Shift+Tab | Move focus on Home and between the panels of Results and Settings; cycle Downloads and Sources |
 | Space (Home) | Tick the focused category for Browse |
 | `/` | Search every configured source |
 | ↑ ↓ / `j` `k`, PgUp PgDn | Move, or scroll the description in details |
@@ -115,6 +115,13 @@ focused panel bright and the other muted. Narrower terminals open details on
 their own screen. Colours use 256-palette values or hex, so they look the
 same whatever palette your terminal theme sets. Settings → Theme changes them.
 
+Settings lists its sections on the left. ↑ ↓ picks one, → or Enter opens it,
+and ← goes back to the list. In a section, Enter edits a value and keeps it,
+Tab keeps it and edits the next one, and Esc cancels. A line at the bottom of
+the form explains the field you are on. `•` marks unsaved changes: `Ctrl+S`
+saves them and `Ctrl+R` undoes them. When a save touches services you have not
+tested, `t` tests them and saves if they all pass.
+
 While Yorkie sends or follows a download, a line above the key hints shows the
 current step, then a progress bar, on every tab. Details list each step, such
 as which index had the release. A failure stays there until your next download.
@@ -129,7 +136,7 @@ that match.
 ## AudioBookBay mirrors
 
 AudioBookBay mirrors appear and die. When yours stops answering, press
-`F5`, open Sources and put the new address in **AudioBookBay mirror**. A
+`F5`, open Sources and put the new address in **Mirror** under AudioBookBay. A
 domain and a bare IP address both work:
 
 ```toml

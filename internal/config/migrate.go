@@ -245,7 +245,7 @@ func decode(v map[string]string) (*Config, error) {
 		{"AUDIOBOOKSHELF_URL", v["AUDIOBOOKSHELF_URL"]},
 		{"ALTHUB_URL", v["ALTHUB_URL"]}, {"NZBGEEK_URL", v["NZBGEEK_URL"]}, {"DOGNZB_URL", v["DOGNZB_URL"]},
 	} {
-		if err := checkEndpoint(e.value); err != nil {
+		if err := CheckEndpoint(e.value); err != nil {
 			return nil, fmt.Errorf("%s %s", e.variable, err)
 		}
 	}

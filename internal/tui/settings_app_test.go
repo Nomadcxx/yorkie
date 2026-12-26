@@ -68,7 +68,7 @@ func TestF5ShowsSettingsAndKeepsDraft(t *testing.T) {
 	if !strings.Contains(h.view(), "[F5 Settings]") {
 		t.Fatalf("f5 does not mark the tab:\n%s", h.view())
 	}
-	h.press("enter", "z", "enter")
+	h.press("enter", "enter", "z", "f2", "f5")
 	if !h.app().settings.dirty() {
 		t.Fatal("editing a field did not make the draft dirty")
 	}
@@ -103,9 +103,9 @@ func TestF5ShowsSettingsAndKeepsDraft(t *testing.T) {
 // down to Keys, Tab back to the form, Enter arms the capture.
 func TestSectionPaneByKeyboard(t *testing.T) {
 	h := newHarness(t, 120)
-	h.press("f5", "tab")
+	h.press("f5")
 	if !h.app().settings.listFocus {
-		t.Fatal("tab did not focus the section pane")
+		t.Fatal("f5 did not start on the section pane")
 	}
 	for i := 0; i <= secKeys; i++ {
 		h.press("down")
@@ -124,7 +124,7 @@ func TestSectionPaneByKeyboard(t *testing.T) {
 // answered.
 func TestFKeysLeaveSettings(t *testing.T) {
 	h := newHarness(t, 120)
-	h.press("f5", "enter", "z", "f2")
+	h.press("f5", "enter", "enter", "z", "f2")
 	if a := h.app(); a.screen != screenResults {
 		t.Fatalf("f2 while editing: screen %d, want Results", a.screen)
 	}
@@ -164,7 +164,7 @@ func TestFKeysLeaveSettings(t *testing.T) {
 	secretCfg.Exists = true
 	secretCfg.SABnzbdAPIKey = "abcdef123456"
 	d := pressApp(t, NewApp(secretCfg, true).WithServices(context.Background(), Services{}), "f5")
-	d.settings.section = secDownloaders
+	d.settings.section, d.settings.listFocus = secDownloaders, false
 	found := false
 	for i, r := range d.settings.rows() {
 		if r.f != nil && r.f.kind == fieldSecret && r.f.value(d.settings.draft, i) == "abcdef123456" {
@@ -229,7 +229,7 @@ func TestQuitOnDirtySettings(t *testing.T) {
 	cfg := config.Default()
 	cfg.Exists = true
 	a := NewApp(cfg, true).WithServices(context.Background(), Services{})
-	a = pressApp(t, a, "f5", "enter", "z", "enter")
+	a = pressApp(t, a, "f5", "enter", "enter", "z", "f2", "f5")
 	next, cmd := a.Update(settingsKey("q"))
 	if cmd != nil {
 		t.Fatal("q on a dirty draft quit without asking")
@@ -273,7 +273,7 @@ func TestQuitFromOtherScreensAsksAboutDirtySettings(t *testing.T) {
 	cfg := config.Default()
 	cfg.Exists = true
 	a := NewApp(cfg, true).WithServices(context.Background(), Services{})
-	a = pressApp(t, a, "f5", "enter", "z", "enter", "f1", "down")
+	a = pressApp(t, a, "f5", "enter", "enter", "z", "f1", "down")
 	if !a.settings.dirty() {
 		t.Fatal("the Settings draft is not dirty after editing a field")
 	}

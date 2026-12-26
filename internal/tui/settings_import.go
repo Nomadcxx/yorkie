@@ -82,7 +82,7 @@ func (s settingsModel) importDone(msg importDoneMsg) settingsModel {
 	}
 	imp.fetching = false
 	if msg.err != nil {
-		s.err = oneLine.Replace(msg.err.Error())
+		s.noteErr(oneLine.Replace(msg.err.Error()))
 		return s
 	}
 	imp.indexers, imp.clients = msg.indexers, msg.clients
@@ -153,7 +153,7 @@ func (s settingsModel) importFormKey(msg tea.KeyPressMsg, key string, svc Servic
 	default:
 		if ch := printable(msg, key); ch != "" {
 			v := s.importText()
-			if cells(v)+cells(ch) <= 120 {
+			if cells(v)+cells(ch) <= editMax {
 				s.setImportText(v + ch)
 			}
 		}
@@ -192,7 +192,7 @@ func (s settingsModel) pasteImport(text string) settingsModel {
 	}
 	for _, r := range text {
 		v := s.importText()
-		if cells(v)+cells(string(r)) > 120 {
+		if cells(v)+cells(string(r)) > editMax {
 			break
 		}
 		s.setImportText(v + string(r))

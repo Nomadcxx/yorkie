@@ -559,7 +559,7 @@ func TestImportAppLevelKeys(t *testing.T) {
 	cfg.Exists = true
 	app := NewApp(cfg, true).WithServices(context.Background(), spy.services())
 	app = pumpApp(t, app, tea.WindowSizeMsg{Width: 120, Height: 24})
-	app = pressApp(t, app, "f5", "tab", "down", "enter", "i")
+	app = pressApp(t, app, "f5", "down", "enter", "i")
 	if app.settings.imp == nil {
 		t.Fatal("i did not open the import on the Settings screen")
 	}
@@ -587,7 +587,7 @@ func TestSetupImportHoldsQuit(t *testing.T) {
 	m, _ := NewSetup(config.Default(), true, spy.services()).
 		Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 	sm := m.(setupModel)
-	sm.settings.section = secIndexers
+	sm.settings.section, sm.settings.listFocus = secIndexers, false
 	m, _ = sm.Update(keyMsg("i"))
 	sm = m.(setupModel)
 	if sm.settings.imp == nil {
@@ -611,15 +611,12 @@ func TestSetupImportHoldsQuit(t *testing.T) {
 func TestImportHintsAndEscOwnership(t *testing.T) {
 	s := newSettings(config.Default())
 	s.section = secIndexers
-	if got, want := s.hints(), "↑↓ move · enter edit · a add · x remove · i import · t test · ctrl+s save · esc back"; got != want {
+	if got, want := s.hints(), "← sections · enter edit · a add · x remove · i import · t test · ctrl+s save"; got != want {
 		t.Fatalf("indexer hints = %q, want %q", got, want)
 	}
 	s.section = secDownloaders
-	if got, want := s.hints(), "↑↓ move · enter edit · i import · t test · ctrl+s save · esc back"; got != want {
+	if got, want := s.hints(), "← sections · ↑↓ move · enter edit · i import · t test · ctrl+s save"; got != want {
 		t.Fatalf("downloader hints = %q, want %q", got, want)
-	}
-	if s.consumesEsc() {
-		t.Fatal("esc at rest belongs to the app")
 	}
 	svc := (&importSpy{}).services()
 	pressSettings(t, &s, svc, "i")
@@ -636,7 +633,7 @@ func TestImportDoneRoutesThroughApp(t *testing.T) {
 	cfg.Exists = true
 	app := NewApp(cfg, true).WithServices(context.Background(), spy.services())
 	app = pumpApp(t, app, tea.WindowSizeMsg{Width: 120, Height: 24})
-	app = pressApp(t, app, "f5", "tab", "down", "enter", "i", "down", "down", "down", "enter")
+	app = pressApp(t, app, "f5", "down", "enter", "i", "down", "down", "down", "enter")
 	if app.settings.imp == nil || !app.settings.imp.offers {
 		t.Fatal("App.Update never delivered the offers")
 	}
@@ -652,7 +649,7 @@ func TestSetupForwardsModelMessages(t *testing.T) {
 	svc := (&importSpy{indexers: []arrimport.IndexerOffer{{Name: "NZBgeek", URL: "https://api.nzbgeek.info"}}}).services()
 	svc.Probe = func(context.Context, *config.Config, string) error { return nil }
 	m := NewSetup(config.Default(), true, svc).(setupModel)
-	m = sendSetup(t, m, "t") // the focused abook.link row tests its service
+	m = sendSetup(t, m, "enter", "t") // the focused abook.link row tests its service
 	if res := m.settings.results["abooklink"]; !res.ok {
 		t.Fatal("setup never recorded the probe result")
 	}
@@ -676,20 +673,20 @@ func TestImportPastesIntoRows(t *testing.T) {
 	cfg.Exists = true
 	app := NewApp(cfg, true).WithServices(context.Background(), (&importSpy{}).services())
 	app = pumpApp(t, app, tea.WindowSizeMsg{Width: 120, Height: 24})
-	app = pressApp(t, app, "f5", "tab", "down", "enter", "i", "down")
+	app = pressApp(t, app, "f5", "down", "enter", "i", "down")
 	app = pumpApp(t, app, tea.PasteMsg{Content: "https://sonarr.test\r\ntrailing"})
 	if got, want := app.settings.imp.url, "https://sonarr.testtrailing"; got != want {
 		t.Fatalf("pasted url = %q, want %q", got, want)
 	}
 	app = pressApp(t, app, "down")
-	app = pumpApp(t, app, tea.PasteMsg{Content: strings.Repeat("k", 200)})
-	if len(app.settings.imp.key) != 120 {
-		t.Fatalf("the pasted key kept %d chars, want the 120-cell cap", len(app.settings.imp.key))
+	app = pumpApp(t, app, tea.PasteMsg{Content: strings.Repeat("k", 600)})
+	if len(app.settings.imp.key) != editMax {
+		t.Fatalf("the pasted key kept %d chars, want the cap", len(app.settings.imp.key))
 	}
 	if app.settings.dirty() {
 		t.Fatal("the paste touched the draft")
 	}
-	if view := app.View().Content; strings.Contains(view, "kkkk") || !strings.Contains(view, "120 chars") {
+	if view := app.View().Content; strings.Contains(view, "kkkk") || !strings.Contains(view, "512 chars") {
 		t.Fatalf("the pasted key was rendered:\n%s", view)
 	}
 }

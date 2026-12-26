@@ -83,7 +83,7 @@ func TestSetupQuitCodes(t *testing.T) {
 	}
 
 	// A dirty draft asks first; n cancels the question and keeps the draft.
-	dirty := sendSetup(t, NewSetup(config.Default(), true, quiet).(setupModel), "enter", "z", "enter")
+	dirty := sendSetup(t, NewSetup(config.Default(), true, quiet).(setupModel), "enter", "down", "down", "enter", "z", "enter")
 	next, cmd := dirty.Update(settingsKey("q"))
 	if cmd != nil {
 		t.Fatal("q on a dirty draft quit without asking")
@@ -111,7 +111,7 @@ func TestSetupQuitCodes(t *testing.T) {
 	}
 
 	// A save earlier in the session still counts after a later discard.
-	edited := sendSetup(t, saved, "enter", "z", "enter")
+	edited := sendSetup(t, saved, "enter", "down", "down", "enter", "z", "enter")
 	if edited.ExitCode() != 0 {
 		t.Errorf("a discarded edit after a save exits %d, want 0", edited.ExitCode())
 	}

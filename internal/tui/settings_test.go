@@ -121,8 +121,8 @@ func TestSecretNeverRendered(t *testing.T) {
 	}
 }
 
-// Typing into a text field changes the draft right away and makes the
-// model dirty; esc restores the previous value.
+// Typing in an open text field changes the draft right away and makes the
+// model dirty, while a letter at rest never touches the value; esc restores the previous value.
 func TestEditAndDirty(t *testing.T) {
 	s := newSettings(config.Default())
 	svc := Services{}
@@ -130,19 +130,24 @@ func TestEditAndDirty(t *testing.T) {
 		t.Fatal("a fresh model is dirty")
 	}
 	s.section, s.field = secDownloaders, 0 // qBittorrent URL
-	pressSettings(t, &s, svc, "h", "t", "t", "p")
+	pressSettings(t, &s, svc, "h", "z", "p")
+	if s.dirty() || s.editing != nil {
+		t.Fatal("a letter at rest edited the field")
+	}
+	pressSettings(t, &s, svc, "enter")
+	pressSettings(t, &s, svc, strings.Split("http://a", "")...)
 	if !s.dirty() {
 		t.Fatal("typing did not make the model dirty")
 	}
-	if got := s.draft.QBittorrentURL; got != "http" {
-		t.Fatalf("draft URL = %q, want %q", got, "http")
+	if got := s.draft.QBittorrentURL; got != "http://a" {
+		t.Fatalf("draft URL = %q, want %q", got, "http://a")
 	}
 	pressSettings(t, &s, svc, "enter") // commits; stays put
-	if got := s.draft.QBittorrentURL; got != "http" {
+	if got := s.draft.QBittorrentURL; got != "http://a" {
 		t.Fatalf("commit changed the URL to %q", got)
 	}
 	pressSettings(t, &s, svc, "enter", "9", "esc")
-	if got := s.draft.QBittorrentURL; got != "http" {
+	if got := s.draft.QBittorrentURL; got != "http://a" {
 		t.Fatalf("esc left %q, want the pre-edit value", got)
 	}
 }
@@ -156,7 +161,7 @@ func TestSaveRequiresValidDraft(t *testing.T) {
 	s.draft.QBittorrentURL = "not a url"
 	pressSettings(t, &s, svc, "ctrl+s")
 	view := settingsView(s, 120, 24)
-	if !strings.Contains(view, "downloaders.qbittorrent.url") {
+	if !strings.Contains(view, "Needs a full address") || s.section != secDownloaders || s.field != 0 || s.listFocus {
 		t.Fatalf("no validation error shown:\n%s", view)
 	}
 	if strings.Contains(view, "Save anyway") {
@@ -221,6 +226,7 @@ func TestProbeResultGoesStale(t *testing.T) {
 		return nil
 	}}
 	s := newSettings(config.Default())
+	s.draft.QBittorrentURL = "http://a"
 	s.section, s.field = secDownloaders, 0 // qBittorrent URL
 	pressSettings(t, &s, svc, "t")
 	if len(targets) != 1 || targets[0] != "qbittorrent" {
@@ -231,18 +237,18 @@ func TestProbeResultGoesStale(t *testing.T) {
 	}
 	line := func() string {
 		for _, l := range s.view(100, 20, style{noColor: true}) {
-			if strings.Contains(l, "qBittorrent URL") {
+			if strings.Contains(l, "qBittorrent") {
 				return l
 			}
 		}
 		return ""
 	}
 	if row := line(); !strings.Contains(row, "ok") || strings.Contains(row, "untested") {
-		t.Fatalf("the tested row is %q, want ok", row)
+		t.Fatalf("the service heading is %q, want ok", row)
 	}
 	pressSettings(t, &s, svc, "enter", "x", "enter") // edit the URL
 	if row := line(); !strings.Contains(row, "untested") || strings.Contains(row, "ok") {
-		t.Fatalf("the edited row is %q, want untested", row)
+		t.Fatalf("the service heading is %q, want untested", row)
 	}
 }
 
@@ -367,9 +373,10 @@ func TestChoiceCycles(t *testing.T) {
 		t.Fatalf("space covers = %q, want kitty", s.draft.CoverProtocol)
 	}
 	pressSettings(t, &s, Services{}, "left")
-	if s.draft.CoverProtocol != config.CoverAuto {
-		t.Fatalf("left covers = %q, want auto", s.draft.CoverProtocol)
+	if s.draft.CoverProtocol != config.CoverKitty || !s.listFocus {
+		t.Fatalf("left: covers %q, section list focused %v", s.draft.CoverProtocol, s.listFocus)
 	}
+	s.listFocus = false
 	pressSettings(t, &s, Services{}, "enter")
 	if s.editing != nil {
 		t.Fatal("a choice field opened an editor")
@@ -431,28 +438,31 @@ func TestSettingsFitsAt80x24(t *testing.T) {
 func TestSettingsHints(t *testing.T) {
 	s := newSettings(config.Default())
 	s.section, s.field = secSources, 0
-	if got, want := s.hints(), "↑↓ move · enter edit · t test · ctrl+s save · esc back"; got != want {
+	if got, want := s.hints(), "← sections · ↑↓ move · enter edit · t test · ctrl+s save"; got != want {
 		t.Fatalf("hints = %q, want %q", got, want)
 	}
 	s.section = secIndexers
-	if got, want := s.hints(), "↑↓ move · enter edit · a add · x remove · i import · t test · ctrl+s save · esc back"; got != want {
+	if got, want := s.hints(), "← sections · enter edit · a add · x remove · i import · t test · ctrl+s save"; got != want {
 		t.Fatalf("indexer hints = %q, want %q", got, want)
 	}
 	s.section = secDownloaders
-	if got, want := s.hints(), "↑↓ move · enter edit · i import · t test · ctrl+s save · esc back"; got != want {
+	if got, want := s.hints(), "← sections · ↑↓ move · enter edit · i import · t test · ctrl+s save"; got != want {
 		t.Fatalf("downloader hints = %q, want %q", got, want)
 	}
 	s.listFocus = true
-	if got, want := s.hints(), "↑↓ move · enter open · tab form · ctrl+s save · esc back"; got != want {
+	if got, want := s.hints(), "↑↓ section · → or enter open · ctrl+s save · esc home"; got != want {
 		t.Fatalf("list hints = %q, want %q", got, want)
 	}
-	s.listFocus = false
 	if s.consumesEsc() {
-		t.Fatal("esc at rest belongs to the app")
+		t.Fatal("esc on the section list belongs to the app")
+	}
+	s.listFocus = false
+	if !s.consumesEsc() {
+		t.Fatal("esc in the form leads back to the section list")
 	}
 	s.section = secDownloaders
 	pressSettings(t, &s, Services{}, "enter") // edit the focused text field
-	if !strings.Contains(s.hints(), "enter save · esc cancel") {
+	if !strings.Contains(s.hints(), "enter done · tab next") {
 		t.Fatalf("edit hints = %q", s.hints())
 	}
 	if !s.consumesEsc() {
@@ -562,7 +572,7 @@ func TestEditTailVisible(t *testing.T) {
 		lines := s.view(w, 20, style{noColor: true})
 		row := ""
 		for _, l := range lines {
-			if strings.Contains(l, "qBittorrent URL") {
+			if strings.Contains(l, "▸") && strings.Contains(l, "URL") {
 				row = l
 			}
 		}
@@ -599,7 +609,7 @@ func TestPasteIntoFields(t *testing.T) {
 			t.Fatalf("pasted secret rendered at width %d:\n%s", w, view)
 		}
 	}
-	// Text fields take the paste appended, like typing.
+	// Text fields at rest take the paste as their new value.
 	s.section, s.field = secSources, 0
 	s, _ = s.update(tea.PasteMsg{Content: "https://abook.link/"}, svc)
 	if got := s.draft.AbookURL; got != "https://abook.link/" {
@@ -637,11 +647,11 @@ func TestSourcesAbooklinkAPIKeyAndNote(t *testing.T) {
 			labels = append(labels, r.label)
 		}
 	}
-	if !reflect.DeepEqual(labels, []string{"abook.link URL", "API key"}) {
-		t.Fatalf("abooklink rows = %v, want [abook.link URL API key]", labels)
+	if !reflect.DeepEqual(labels, []string{"URL", "API key"}) {
+		t.Fatalf("abooklink rows = %v, want [URL API key]", labels)
 	}
 
-	const note = `abook.link needs a "Look up and unlock" key from your forum Security page.`
+	const note = `abook.link needs a "Look up and unlock" key`
 	if view := settingsView(s, 120, 24); strings.Contains(view, note) {
 		t.Fatalf("note shown before URL is set:\n%s", view)
 	}

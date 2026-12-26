@@ -214,11 +214,11 @@ func TestTabCyclesScreens(t *testing.T) {
 	}
 	// Tab on Settings moves pane focus, like Results; Shift+Tab returns.
 	h.press("tab")
-	if a := h.app(); a.screen != screenSettings || !a.settings.listFocus {
+	if a := h.app(); a.screen != screenSettings || a.settings.listFocus {
 		t.Fatalf("tab on Settings: screen %d, list focus %v", a.screen, a.settings.listFocus)
 	}
 	h.send(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab, Mod: tea.ModShift}))
-	if a := h.app(); a.screen != screenSettings || a.settings.listFocus {
+	if a := h.app(); a.screen != screenSettings || !a.settings.listFocus {
 		t.Fatalf("shift+tab on Settings: screen %d, list focus %v", a.screen, a.settings.listFocus)
 	}
 	h.press("f4")

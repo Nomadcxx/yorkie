@@ -49,6 +49,7 @@ func NewSetup(cfg *config.Config, noColor bool, svc Services) tea.Model {
 		noColor:  noColor,
 		pal:      themePalette(cfg, svc.Sources),
 	}
+	m.settings.listFocus = true
 	if !cfg.Exists {
 		m.settings.welcome = firstRunWelcome
 	}

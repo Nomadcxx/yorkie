@@ -2,7 +2,11 @@ package tui
 
 import (
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
+
+	"github.com/Nomadcxx/yorkie/internal/config"
 )
 
 // abookAPIKeyNote sits under the abook.link API key row whenever a URL is set
@@ -11,9 +15,9 @@ const abookAPIKeyNote = `abook.link needs a "Look up and unlock" key from your f
 
 // The column split of the settings screen.
 const (
-	settingsWide      = 100 // panels side by side from here
-	settingsListWidth = 22  // the section list
-	settingsStatusMax = 20  // test status column
+	settingsWide      = 64 // panels side by side from here
+	settingsListWidth = 18 // the section list
+	settingsStatusMax = 20 // test status column
 )
 
 // settingsRow is one line of the form: a field, an indexer in the list, or
@@ -25,6 +29,11 @@ type settingsRow struct {
 	list   bool
 	empty  bool
 	target string
+}
+
+// editable reports a row that opens a text editor.
+func (r settingsRow) editable() bool {
+	return r.f != nil && !r.list && r.f.kind != fieldChoice && r.f.kind != fieldKey
 }
 
 // rows builds the form for the current section.
@@ -80,7 +89,7 @@ func (s settingsModel) view(width, height int, st style) []string {
 	// The Theme section previews the draft colours if there is room for
 	// the boxes and a usable form above them.
 	var preview []string
-	if s.section == secTheme && !s.listFocus {
+	if s.section == secTheme {
 		preview = s.themePreview(width, st)
 		if pane-len(preview) < 10 {
 			preview = nil
@@ -123,10 +132,14 @@ func (s settingsModel) noteLines(width int, st style) []string {
 		text = s.confirmText
 	case s.confirming == confirmDelete:
 		text = "Remove " + s.confirmText + "? y/n"
+	case s.confirming == confirmRevert:
+		text = "Undo all unsaved changes in " + s.changedSections() + "? y/n"
 	default:
 		switch {
-		case s.err != "":
+		case s.err != "" && !(s.errRow && !s.listFocus):
 			text, paint = s.err, st.bad
+		case s.dirty():
+			text = "Unsaved changes in " + s.changedSections() + " · ctrl+s save · ctrl+r undo"
 		case s.welcome != "" && s.capture == nil:
 			// The first-run note rests under the panels.
 			text, paint = s.welcome, st.dim
@@ -173,7 +186,58 @@ func (s settingsModel) themePreview(width int, st style) []string {
 	return out
 }
 
-// listLines renders the section names.
+// rowChanged reports a row whose value differs from the saved file.
+func (s settingsModel) rowChanged(r settingsRow) bool {
+	if r.ix < 0 {
+		return r.f != nil && r.f.value(s.draft, -1) != r.f.value(s.saved, -1)
+	}
+	name := s.draft.Indexers[r.ix].Name
+	was := slices.IndexFunc(s.saved.Indexers, func(ix config.Indexer) bool { return ix.Name == name })
+	switch {
+	case was < 0:
+		return true
+	case r.f != nil:
+		return r.f.value(s.draft, r.ix) != r.f.value(s.saved, was)
+	}
+	return !reflect.DeepEqual(s.draft.Indexers[r.ix], s.saved.Indexers[was])
+}
+
+// sectionChanged reports a section holding unsaved changes.
+func (s settingsModel) sectionChanged(sec int) bool {
+	if sec == secIndexers {
+		return !reflect.DeepEqual(s.draft.Indexers, s.saved.Indexers)
+	}
+	fields := settingsSections[sec].fields
+	return slices.ContainsFunc(fields, func(f settingsField) bool {
+		return f.value(s.draft, -1) != f.value(s.saved, -1)
+	})
+}
+
+func (s settingsModel) changedSections() string {
+	var names []string
+	for i, sec := range settingsSections {
+		if s.sectionChanged(i) {
+			names = append(names, sec.name)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// rowMarker is the two cells before a row: the cursor, then a dot when the row
+// holds an unsaved change.
+func rowMarker(cursor, changed bool, st style) string {
+	out := " "
+	if cursor {
+		out = st.accent("▸")
+	}
+	if changed {
+		return out + st.warn("•")
+	}
+	return out + " "
+}
+
+// listLines renders the section names. The current one is highlighted while
+// the list has the keys, and stays marked while the form does.
 func (s settingsModel) listLines(width int, st style) []string {
 	var out []string
 	for i, sec := range settingsSections {
@@ -181,23 +245,40 @@ func (s settingsModel) listLines(width int, st style) []string {
 		if i == secIndexers && len(s.draft.Indexers) > 0 {
 			name += fmt.Sprintf(" %d", len(s.draft.Indexers))
 		}
+		name = fit(name, width-2)
 		if i == s.section {
-			out = append(out, st.accent("▸ ")+name)
-		} else {
-			out = append(out, "  "+name)
+			if s.listFocus {
+				name = st.selected(name)
+			} else {
+				name = st.accent(name)
+			}
 		}
+		out = append(out, rowMarker(i == s.section, s.sectionChanged(i), st)+name)
 	}
 	return out
 }
 
-// formLines renders the section's rows from the current scroll offset.
+// helpLines is the height of the help area under a form with room for it: a
+// blank line and two of text.
+const helpLines = 3
+
+// formLines renders the section's rows, scrolled to keep the focused one and
+// everything said about it in view, above the help for that row.
 func (s settingsModel) formLines(width, avail int, st style) []string {
-	if avail < 1 {
-		avail = 1
-	}
+	avail = max(avail, 1)
 	rows := s.rows()
 	if len(rows) > 0 && s.field >= len(rows) {
 		s.field = len(rows) - 1
+	}
+	var help []string
+	if avail >= helpLines+7 {
+		avail -= helpLines
+		help = []string{""}
+		if r := rows[s.field]; !s.listFocus && r.f != nil {
+			for _, line := range wrapLines(r.f.help, max(width-2, 8), helpLines-1) {
+				help = append(help, st.dim(fit("  "+line, width)))
+			}
+		}
 	}
 	labelW := 0
 	for _, r := range rows {
@@ -205,45 +286,74 @@ func (s settingsModel) formLines(width, avail int, st style) []string {
 			labelW = max(labelW, cells(r.label))
 		}
 	}
-	labelW = min(labelW, max(width-12, 4))
+	labelW = min(labelW+1, max(width-12, 4))
 
 	var lines []string
-	cursorLine := 0
-	for i, r := range rows {
-		if i == s.field && !s.listFocus {
-			cursorLine = len(lines)
+	say := func(text string, paint func(string) string) {
+		for _, line := range wrapLines(text, max(width-4, 8), 3) {
+			lines = append(lines, paint(fit("    "+line, width)))
 		}
-		lines = append(lines, s.rowLine(r, i == s.field && !s.listFocus, labelW, width, st))
-		if res, bad := s.failedResult(r.target); bad {
-			lines = append(lines, st.bad(fit("    "+res.text, width)))
+	}
+	first, last := 0, 0
+	for i, r := range rows {
+		start := len(lines)
+		// Rows of one service share a heading that carries its test status.
+		if r.ix < 0 && r.target != "" && (i == 0 || rows[i-1].target != r.target) {
+			if i > 0 {
+				lines = append(lines, "")
+				start++
+			}
+			lines = append(lines, s.headingLine(r, width, st))
+			if res, bad := s.failedResult(r.target); bad {
+				say(res.text, st.bad)
+			}
+		}
+		focused := i == s.field && !s.listFocus
+		lines = append(lines, s.rowLine(r, focused, labelW, width, st))
+		if res, bad := s.failedResult(r.target); bad && r.list {
+			say(res.text, st.bad)
 		}
 		if r.target == "abooklink" && r.f != nil && r.f.label == "API key" &&
 			strings.TrimSpace(s.draft.AbookURL) != "" && s.draft.AbookAPIKey == "" {
-			for _, line := range wrapLines(abookAPIKeyNote, max(width-2, 8), 3) {
-				lines = append(lines, st.dim(fit("  "+line, width)))
+			say(abookAPIKeyNote, st.dim)
+		}
+		if focused {
+			if s.err != "" && s.errRow {
+				say(s.err, st.bad)
 			}
-		}
-		if r.f != nil && r.f.label == "EasyNews password" {
-			lines = append(lines, st.dim(fit("  finds older abook.link posts", width)))
+			first, last = start, len(lines)
 		}
 	}
-	from := 0
-	if cursorLine >= avail {
-		from = cursorLine - avail + 1
+	from := max(last-avail, 0)
+	from = min(from, first)
+	lines = lines[from:min(from+avail, len(lines))]
+	if help != nil {
+		lines = append(lines, make([]string, avail-len(lines))...)
+		lines = append(lines, help...)
 	}
-	if from > len(lines) {
-		from = len(lines)
-	}
-	return lines[from:]
+	return lines
 }
 
-// rowLine renders one form line: cursor, label, value and test status.
-func (s settingsModel) rowLine(r settingsRow, focused bool, labelW, width int, st style) string {
-	marker := "  "
-	if focused {
-		marker = st.accent("▸ ")
+// headingLine names a service above its rows, with its test status at the
+// right; r is the first of them, empty while the service is not set up.
+func (s settingsModel) headingLine(r settingsRow, width int, st style) string {
+	name := serviceNames[r.target]
+	status, paint := s.columnStatus(r.target, st)
+	if status == "untested" && r.f.value(s.draft, r.ix) == "" {
+		status = "not set up"
 	}
-	status, statusStyle := s.columnStatus(r.target, st)
+	status = fit(status, min(cells(status), settingsStatusMax))
+	return fit(" "+st.sgr("1;"+st.p.label, fit(name, max(width-cells(status)-3, 4)))+" "+paint(status)+" ", width)
+}
+
+// rowLine renders one form line: marker, label and value. An indexer in the
+// list also carries its test status.
+func (s settingsModel) rowLine(r settingsRow, focused bool, labelW, width int, st style) string {
+	var status string
+	var statusStyle func(string) string
+	if r.list {
+		status, statusStyle = s.columnStatus(r.target, st)
+	}
 	room := width - 2
 	pad := min(labelW, max(room-6, 4))
 	label := r.label
@@ -274,11 +384,17 @@ func (s settingsModel) rowLine(r settingsRow, focused bool, labelW, width int, s
 	default:
 		value = oneLine.Replace(r.label)
 	}
-	line := marker + fit(label, pad)
-	if label != "" {
+	label, value = fit(label, pad), fit(value, valueW)
+	if focused && r.list {
+		value = st.selected(value)
+	} else if focused && pad > 0 {
+		label = st.selected(label)
+	}
+	line := rowMarker(focused, s.rowChanged(r), st) + label
+	if pad > 0 {
 		line += " "
 	}
-	line += fit(value, valueW)
+	line += value
 	if status != "" {
 		line += " " + statusStyle(fit(status, min(cells(status), settingsStatusMax)))
 	}
@@ -300,7 +416,7 @@ func (s settingsModel) rowValue(r settingsRow, valueW int, st style) string {
 		if f.kind == fieldSecret {
 			return st.accent(fmt.Sprintf("%d chars█", len([]rune(v))))
 		}
-		return st.accent(clipTail(v+"█", valueW))
+		return editorText(v, e.at, valueW, st)
 	}
 	if o, ok := s.envLocked(r); ok {
 		return st.dim("from $" + o.Var)
@@ -315,7 +431,15 @@ func (s settingsModel) rowValue(r settingsRow, valueW int, st style) string {
 		}
 		return fmt.Sprintf("set · %d chars", len([]rune(v)))
 	case fieldChoice:
-		return v
+		opts := make([]string, len(f.opts))
+		for i, o := range f.opts {
+			if o == v {
+				opts[i] = st.accent("[" + o + "]")
+			} else {
+				opts[i] = st.dim(" " + o + " ")
+			}
+		}
+		return strings.Join(opts, " ")
 	default:
 		if v == "" {
 			return st.dim("not set")
@@ -323,8 +447,37 @@ func (s settingsModel) rowValue(r settingsRow, valueW int, st style) string {
 		if f.locked != nil && f.locked(s.draft, s.saved, r.ix) {
 			return v + st.dim(" · stored")
 		}
+		if f.kind == fieldColour && !st.noColor {
+			if rgb, err := config.Colour(v).RGB(); err == nil {
+				return st.sgr(fmt.Sprintf("38;2;%d;%d;%d", rgb[0], rgb[1], rgb[2]), "██") + " " + v
+			}
+		}
 		return v
 	}
+}
+
+// editorText renders an open editor's text around its cursor, clipped to
+// keep the cursor in view: a block at the end of the text, the character
+// itself highlighted inside it.
+func editorText(v string, at, width int, st style) string {
+	r := []rune(v)
+	at = min(max(at, 0), len(r))
+	before, under, after := string(r[:at]), "█", ""
+	if at < len(r) {
+		after = string(r[at:])
+		if !st.noColor {
+			under, after = string(r[at]), string(r[at+1:])
+		}
+	}
+	// Up to a third of the room shows what follows the cursor.
+	tail := min(cells(after), width/3)
+	before = clipTail(before, max(width-cells(under)-tail, 1))
+	if at < len(r) && !st.noColor {
+		under = st.selected(under)
+	} else {
+		under = st.accent(under)
+	}
+	return fit(st.accent(before)+under+st.accent(after), width)
 }
 
 // clipTail trims from the front so the end, where the cursor sits, stays

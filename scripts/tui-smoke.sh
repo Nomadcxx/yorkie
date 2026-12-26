@@ -465,18 +465,15 @@ run_matrix() {
 	sleep 0.3
 	cap settings
 	active_tab "F5 Settings"
-	if ((W >= 100)); then
-		check "settings shows both panes" "has Sources && has Downloaders"
-	else
-		check "settings shows the form pane" "has Sources"
-		keys Tab
-		sleep 0.3
-		cap settings-tab
-		check "Tab focuses the section list" "has Downloaders"
-		keys Tab
-		sleep 0.3
-		cap settings-form
-	fi
+	check "settings shows both panes" "has Sources && has Downloaders && has EasyNews"
+	keys Right
+	sleep 0.3
+	cap settings-form
+	check "Right opens the form" "has 'The abook.link address'"
+	keys Left
+	sleep 0.3
+	cap settings-list
+	check "Left returns to the section list" "! has 'The abook.link address'"
 	check "settings masks a secret" "has 'set ·'"
 	keys Escape
 	sleep 0.3

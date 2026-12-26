@@ -4,8 +4,8 @@ Yorkie keeps its whole configuration in one TOML file, `config.toml`, in its
 configuration directory. You can edit the file by hand or use the Settings
 screen in Yorkie (`F5`, or `yorkie setup` before you have any configuration).
 Yorkie rewrites the file when you save from the app: its own comments stay,
-your comments are not kept. Saving validates first, so a bad value is refused
-and the old file is left in place.
+your comments are not kept. Saving validates first: a bad value is refused, the
+cursor goes to the field that needs work, and the old file is left in place.
 
 ## File locations
 
@@ -78,7 +78,7 @@ so SABnzbd's own Usenet provider must still hold the posts.
 | `password` | string | empty | `your-password` | needed only to fetch torrents |
 
 AudioBookBay moves between mirrors. When one dies, put the new address in
-`[sources.audiobookbay] url`, or in Settings → Sources → AudioBookBay mirror.
+`[sources.audiobookbay] url`, or in Settings → Sources, **Mirror** under AudioBookBay.
 A domain (`https://audiobookbay.lu`) and a bare IP address
 (`http://203.0.113.7`) both work. On the next start or save, Yorkie points
 saved results, and the covers the old mirror hosted, at the new address. Pages

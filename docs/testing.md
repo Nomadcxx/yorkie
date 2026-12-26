@@ -84,7 +84,7 @@ Every frame is checked for: exactly H lines, no joined line wider than W, the ta
 | 12–14 | `F3`, `b`×3, `s`×4, `u` on done, `p` on failed | summary, filters cycle with display names, controls refused with a toast |
 | 18 | `r` on Downloads | refresh |
 | 7 | `Esc` on Downloads, `F4`, `Esc` on Sources | Home each time; Sources lists every service |
-| 15b | `F5`, `Tab`×2 (narrow only), `Esc` | Settings: wide shows the section list and form side by side, narrow toggles focus with `Tab`; secrets read `set · N chars`, never plain text; `Esc` returns to Home. Nothing is saved: the script sends no `Ctrl+S` |
+| 15b | `F5`, `→`, `←`, `Esc` | Settings: the section list and form sit side by side from 64 columns; `→` moves to the form, `←` back to the list; secrets read `set · N chars`, never plain text; `Esc` returns to Home. Nothing is saved: the script sends no `Ctrl+S` |
 | L5 | `Tab` on Home; `F2` `Tab`, `Shift+Tab`; `F3` `Tab`, `Shift+Tab` | Home focus moves; the details then the list panel take the focused border; Sources, Downloads |
 | 19 | `q` and `Ctrl+C` from Home, Results, Details, Downloads, Sources, Settings (80x24 run) | exit status 0 and the alternate screen is left |
 

@@ -57,6 +57,27 @@ type settingsField struct {
 	// environment override of that key can hold the row read-only. Nil for
 	// rows the environment never overrides.
 	envKey func(c *config.Config, ix int) string
+	// fileKey is an indexer field's key in config.toml, as errors name it.
+	fileKey string
+	// help says what the row wants, shown while it has the cursor.
+	help string
+}
+
+// helped adds the help line; asURL also makes the row refuse a bad address
+// when it is entered, not at the save.
+func (f settingsField) helped(text string) settingsField {
+	f.help = text
+	return f
+}
+
+func (f settingsField) asURL() settingsField {
+	f.check = func(v string) error {
+		if config.CheckEndpoint(v) != nil {
+			return errors.New("Needs a full address starting with http:// or https://, without a login, ? or #")
+		}
+		return nil
+	}
+	return f
 }
 
 // plainField wires a section field to its config accessor.
@@ -85,6 +106,7 @@ func envField(kind int, label, target, key string, get func(*config.Config) stri
 // lock; field is the indexer key the row edits, "url" or "api_key".
 func envIndexerField(kind int, label, field string, get func(config.Indexer) string, set func(*config.Indexer, string)) settingsField {
 	f := indexerField(kind, label, get, set)
+	f.fileKey = field
 	f.envKey = func(c *config.Config, ix int) string {
 		if ix < 0 || ix >= len(c.Indexers) {
 			return ""
@@ -109,25 +131,25 @@ func (s settingsModel) envLocked(r settingsRow) (config.EnvOverride, bool) {
 // sourcesFields edits the two source services and the EasyNews login that
 // looks up abook.link releases.
 var sourcesFields = []settingsField{
-	envField(fieldText, "abook.link URL", "abooklink", "sources.abooklink.url",
+	envField(fieldText, "URL", "abooklink", "sources.abooklink.url",
 		func(c *config.Config) string { return c.AbookURL },
-		func(c *config.Config, v string) { c.AbookURL = v }),
+		func(c *config.Config, v string) { c.AbookURL = v }).asURL().helped("The abook.link address: https://abook.link"),
 	abookAPIKeyField(),
-	envField(fieldText, "EasyNews username", "easynews", "sources.easynews.username",
+	envField(fieldText, "Username", "easynews", "sources.easynews.username",
 		func(c *config.Config) string { return c.EasyNewsUsername },
-		func(c *config.Config, v string) { c.EasyNewsUsername = v }),
-	envField(fieldSecret, "EasyNews password", "easynews", "sources.easynews.password",
+		func(c *config.Config, v string) { c.EasyNewsUsername = v }).helped("Your EasyNews login. It finds abook.link posts too old for the free indexes."),
+	envField(fieldSecret, "Password", "easynews", "sources.easynews.password",
 		func(c *config.Config) string { return c.EasyNewsPassword },
-		func(c *config.Config, v string) { c.EasyNewsPassword = v }),
-	envField(fieldText, "AudioBookBay mirror", "audiobookbay", "sources.audiobookbay.url",
+		func(c *config.Config, v string) { c.EasyNewsPassword = v }).helped("EasyNews only finds the NZB. SABnzbd still needs a Usenet provider that has the files."),
+	envField(fieldText, "Mirror", "audiobookbay", "sources.audiobookbay.url",
 		func(c *config.Config) string { return c.BayURL },
-		func(c *config.Config, v string) { c.BayURL = v }),
+		func(c *config.Config, v string) { c.BayURL = v }).asURL().helped("The AudioBookBay address that works for you. Change it when the site moves."),
 	envField(fieldText, "Username", "audiobookbay", "sources.audiobookbay.username",
 		func(c *config.Config) string { return c.BayUsername },
-		func(c *config.Config, v string) { c.BayUsername = v }),
+		func(c *config.Config, v string) { c.BayUsername = v }).helped("Optional. Fill in both username and password, or neither."),
 	envField(fieldSecret, "Password", "audiobookbay", "sources.audiobookbay.password",
 		func(c *config.Config) string { return c.BayPassword },
-		func(c *config.Config, v string) { c.BayPassword = v }),
+		func(c *config.Config, v string) { c.BayPassword = v }).helped("Optional. Fill in both username and password, or neither."),
 }
 
 // abookAPIKeyField edits the abook.link developer key and rejects values
@@ -136,6 +158,7 @@ func abookAPIKeyField() settingsField {
 	f := envField(fieldSecret, "API key", "abooklink", "sources.abooklink.api_key",
 		func(c *config.Config) string { return c.AbookAPIKey },
 		func(c *config.Config, v string) { c.AbookAPIKey = v })
+	f.help = `The "Look up and unlock" key from your abook.link Security page. It starts with abook_`
 	f.check = func(v string) error {
 		if v != "" && !strings.HasPrefix(v, "abook_") {
 			return errors.New("API key must start with abook_")
@@ -150,13 +173,13 @@ var indexerFields = []settingsField{
 	lockedNameField(),
 	indexerField(fieldText, "Label",
 		func(ix config.Indexer) string { return ix.Label },
-		func(ix *config.Indexer, v string) { ix.Label = v }),
+		func(ix *config.Indexer, v string) { ix.Label = v }).helped("The name shown in results. Empty uses the name above."),
 	envIndexerField(fieldText, "URL", "url",
 		func(ix config.Indexer) string { return ix.URL },
-		func(ix *config.Indexer, v string) { ix.URL = v }),
+		func(ix *config.Indexer, v string) { ix.URL = v }).asURL().helped("The API address from your indexer, such as https://api.nzbgeek.info"),
 	envIndexerField(fieldSecret, "API key", "api_key",
 		func(ix config.Indexer) string { return ix.APIKey },
-		func(ix *config.Indexer, v string) { ix.APIKey = v }),
+		func(ix *config.Indexer, v string) { ix.APIKey = v }).helped("From your profile page on the indexer."),
 	categoriesField(),
 	indexerColourField(),
 }
@@ -167,6 +190,8 @@ func lockedNameField() settingsField {
 	f := indexerField(fieldText, "Name",
 		func(ix config.Indexer) string { return ix.Name },
 		func(ix *config.Indexer, v string) { ix.Name = v })
+	f.fileKey = "name"
+	f.help = "A short id: lower-case letters, digits and dashes. It can't change once saved."
 	// A saved indexer of this name keeps working, so Validate allows it.
 	f.check = func(v string) error {
 		if v == "easynews" {
@@ -187,6 +212,7 @@ func categoriesField() settingsField {
 		func(ix config.Indexer) string { return joinInts(ix.Categories) },
 		func(ix *config.Indexer, v string) { ix.Categories = splitInts(v) })
 	f.deferred = true
+	f.help = "Newznab category numbers, separated by commas. Audiobooks are usually 3030."
 	f.check = func(v string) error {
 		if v == "" {
 			return nil
@@ -207,8 +233,13 @@ func indexerColourField() settingsField {
 		func(ix config.Indexer) string { return string(ix.Colour) },
 		func(ix *config.Indexer, v string) { ix.Colour = config.Colour(v) })
 	f.check = checkColour
+	f.fileKey = "colour"
+	f.help = "Optional. " + colourHelp
 	return f
 }
+
+// colourHelp says how to write a colour.
+const colourHelp = "A terminal colour number from 0 to 255, or a hex colour such as #5fd7d7."
 
 // checkColour accepts what config.Colour.RGB can read.
 func checkColour(v string) error {
@@ -221,60 +252,61 @@ func checkColour(v string) error {
 
 // downloaderFields edits the two download clients.
 var downloaderFields = []settingsField{
-	envField(fieldText, "qBittorrent URL", "qbittorrent", "downloaders.qbittorrent.url",
+	envField(fieldText, "URL", "qbittorrent", "downloaders.qbittorrent.url",
 		func(c *config.Config) string { return c.QBittorrentURL },
-		func(c *config.Config, v string) { c.QBittorrentURL = v }),
+		func(c *config.Config, v string) { c.QBittorrentURL = v }).asURL().helped("The Web UI address, such as http://localhost:8080"),
 	envField(fieldText, "Username", "qbittorrent", "downloaders.qbittorrent.username",
 		func(c *config.Config) string { return c.QBittorrentUsername },
-		func(c *config.Config, v string) { c.QBittorrentUsername = v }),
+		func(c *config.Config, v string) { c.QBittorrentUsername = v }).helped("The Web UI login. Leave both empty if it needs none."),
 	envField(fieldSecret, "Password", "qbittorrent", "downloaders.qbittorrent.password",
 		func(c *config.Config) string { return c.QBittorrentPassword },
-		func(c *config.Config, v string) { c.QBittorrentPassword = v }),
+		func(c *config.Config, v string) { c.QBittorrentPassword = v }).helped("The Web UI login. Leave both empty if it needs none."),
 	envField(fieldText, "Category", "qbittorrent", "downloaders.qbittorrent.category",
 		func(c *config.Config) string { return c.QBittorrentCategory },
-		func(c *config.Config, v string) { c.QBittorrentCategory = v }),
+		func(c *config.Config, v string) { c.QBittorrentCategory = v }).helped("The category torrents are added under."),
 	envField(fieldText, "Path root", "qbittorrent", "downloaders.qbittorrent.path_root",
 		func(c *config.Config) string { return c.QBittorrentPathRoot },
-		func(c *config.Config, v string) { c.QBittorrentPathRoot = v }),
-	envField(fieldText, "SABnzbd URL", "sabnzbd", "downloaders.sabnzbd.url",
+		func(c *config.Config, v string) { c.QBittorrentPathRoot = v }).helped("Only if qBittorrent and Audiobookshelf see the files at different paths: the folder as qBittorrent sees it."),
+	envField(fieldText, "URL", "sabnzbd", "downloaders.sabnzbd.url",
 		func(c *config.Config) string { return c.SABnzbdURL },
-		func(c *config.Config, v string) { c.SABnzbdURL = v }),
+		func(c *config.Config, v string) { c.SABnzbdURL = v }).asURL().helped("The SABnzbd address, such as http://localhost:8080"),
 	envField(fieldSecret, "API key", "sabnzbd", "downloaders.sabnzbd.api_key",
 		func(c *config.Config) string { return c.SABnzbdAPIKey },
-		func(c *config.Config, v string) { c.SABnzbdAPIKey = v }),
+		func(c *config.Config, v string) { c.SABnzbdAPIKey = v }).helped("In SABnzbd: Config, General, API Key."),
 	envField(fieldText, "Username", "sabnzbd", "downloaders.sabnzbd.username",
 		func(c *config.Config) string { return c.SABnzbdUsername },
-		func(c *config.Config, v string) { c.SABnzbdUsername = v }),
+		func(c *config.Config, v string) { c.SABnzbdUsername = v }).helped("Only if SABnzbd sits behind a login. The API key is usually enough."),
 	envField(fieldSecret, "Password", "sabnzbd", "downloaders.sabnzbd.password",
 		func(c *config.Config) string { return c.SABnzbdPassword },
-		func(c *config.Config, v string) { c.SABnzbdPassword = v }),
+		func(c *config.Config, v string) { c.SABnzbdPassword = v }).helped("Only if SABnzbd sits behind a login. The API key is usually enough."),
 	envField(fieldText, "Category", "sabnzbd", "downloaders.sabnzbd.category",
 		func(c *config.Config) string { return c.SABnzbdCategory },
-		func(c *config.Config, v string) { c.SABnzbdCategory = v }),
+		func(c *config.Config, v string) { c.SABnzbdCategory = v }).helped("The category NZBs are added under."),
 	envField(fieldText, "Path root", "sabnzbd", "downloaders.sabnzbd.path_root",
 		func(c *config.Config) string { return c.SABnzbdPathRoot },
-		func(c *config.Config, v string) { c.SABnzbdPathRoot = v }),
+		func(c *config.Config, v string) { c.SABnzbdPathRoot = v }).helped("Only if SABnzbd and Audiobookshelf see the files at different paths: the folder as SABnzbd sees it."),
 }
 
 // libraryFields edit the Audiobookshelf server.
 var libraryFields = []settingsField{
-	envField(fieldText, "Audiobookshelf URL", "audiobookshelf", "library.audiobookshelf.url",
+	envField(fieldText, "URL", "audiobookshelf", "library.audiobookshelf.url",
 		func(c *config.Config) string { return c.AudiobookshelfURL },
-		func(c *config.Config, v string) { c.AudiobookshelfURL = v }),
+		func(c *config.Config, v string) { c.AudiobookshelfURL = v }).asURL().helped("The Audiobookshelf address, such as http://localhost:13378"),
 	envField(fieldSecret, "API key", "audiobookshelf", "library.audiobookshelf.api_key",
 		func(c *config.Config) string { return c.AudiobookshelfAPIKey },
-		func(c *config.Config, v string) { c.AudiobookshelfAPIKey = v }),
+		func(c *config.Config, v string) { c.AudiobookshelfAPIKey = v }).helped("In Audiobookshelf: Settings, API Keys."),
 	envField(fieldText, "Library ID", "audiobookshelf", "library.audiobookshelf.library_id",
 		func(c *config.Config) string { return c.AudiobookshelfLibraryID },
-		func(c *config.Config, v string) { c.AudiobookshelfLibraryID = v }),
+		func(c *config.Config, v string) { c.AudiobookshelfLibraryID = v }).helped("Optional. The ID at the end of the library page address in Audiobookshelf."),
 	envField(fieldText, "Path root", "audiobookshelf", "library.audiobookshelf.path_root",
 		func(c *config.Config) string { return c.AudiobookshelfPathRoot },
-		func(c *config.Config, v string) { c.AudiobookshelfPathRoot = v }),
+		func(c *config.Config, v string) { c.AudiobookshelfPathRoot = v }).helped("Only with a downloader path root: the same folder as Audiobookshelf sees it."),
 }
 
 // displayFields hold the cover protocol choice.
 var displayFields = []settingsField{{
 	label: "Covers", kind: fieldChoice, opts: []string{"auto", "kitty", "none"},
+	help:   "auto shows cover art where the terminal supports Kitty graphics, kitty always tries, none never does.",
 	envKey: func(*config.Config, int) string { return "display.covers" },
 	value:  func(c *config.Config, _ int) string { return string(c.CoverProtocol) },
 	store: func(c *config.Config, _ int, v string) error {
@@ -299,6 +331,7 @@ func themeFields() []settingsField {
 			func(c *config.Config) string { return string(*at(&c.Theme)) },
 			func(c *config.Config, v string) { *at(&c.Theme) = config.Colour(v) })
 		f.check = checkColour
+		f.help = colourHelp
 		return f
 	}
 	return []settingsField{
@@ -322,7 +355,7 @@ func keyFields() []settingsField {
 	key := func(label string, at func(k *config.Keys) *string) settingsField {
 		return plainField(fieldKey, label, "",
 			func(c *config.Config) string { return *at(&c.Keys) },
-			func(c *config.Config, v string) { *at(&c.Keys) = v })
+			func(c *config.Config, v string) { *at(&c.Keys) = v }).helped("Press enter, then the key you want.")
 	}
 	return []settingsField{
 		key("Search", func(k *config.Keys) *string { return &k.Search }),

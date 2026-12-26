@@ -38,9 +38,15 @@ type settingsModel struct {
 	needSecret map[string]bool        // target\x00label rows left empty by an import
 	nextID     int
 
-	err         string
-	confirming  int // confirmNone, confirmSave or confirmDelete
+	err string
+	// errRow puts err under the focused row instead of under the panels.
+	errRow      bool
+	confirming  int // confirmNone, confirmSave, confirmDelete or confirmRevert
 	confirmText string
+	// saveTargets are the services the save prompt named; saveAfter saves
+	// once the tests it started have all come back.
+	saveTargets []string
+	saveAfter   bool
 	// welcome is the first-run note under the panels, cleared on a save.
 	welcome   string
 	deleteIdx int
@@ -59,7 +65,11 @@ const (
 	confirmNone = iota
 	confirmSave
 	confirmDelete
+	confirmRevert
 )
+
+// editMax caps typed and pasted text, in cells.
+const editMax = 512
 
 // settingsEdit is an open field editor. before is the draft value to return
 // to on cancel; buf only holds text for deferred fields. A secret editor
@@ -72,6 +82,7 @@ type settingsEdit struct {
 	buf      string
 	before   string
 	fresh    bool // a secret editor nothing has been typed into
+	at       int  // cursor, in runes from the start
 }
 
 // current is the text the editor holds: the buffer of a deferred field,
@@ -142,11 +153,15 @@ func (s settingsModel) update(msg tea.Msg, svc Services) (settingsModel, tea.Cmd
 			res.text = "ok"
 		}
 		s.results[msg.target] = res
+		if s.saveAfter && len(s.pending) == 0 {
+			s.saveAfter = false
+			return s.save(svc)
+		}
 		return s, nil
 	case settingsSavedMsg:
 		s.confirming = confirmNone
 		if msg.err != nil {
-			s.err = oneLine.Replace(msg.err.Error())
+			s.noteErr(oneLine.Replace(msg.err.Error()))
 			return s, nil
 		}
 		s.saved = msg.cfg
@@ -168,22 +183,31 @@ func (s settingsModel) update(msg tea.Msg, svc Services) (settingsModel, tea.Cmd
 // key routes a press, giving prompts and the open editor precedence.
 func (s settingsModel) key(msg tea.KeyPressMsg, svc Services) (settingsModel, tea.Cmd) {
 	key := msg.String()
+	s.saveAfter = false // a key press takes over from a waiting save
 	if s.confirming != confirmNone {
 		switch key {
 		case "y":
-			if s.confirming == confirmSave {
-				s.confirming = confirmNone
-				return s, s.doSave(svc)
-			}
+			asked := s.confirming
 			s.confirming = confirmNone
-			s.removeIndexer()
+			switch asked {
+			case confirmSave:
+				return s, s.doSave(svc)
+			case confirmDelete:
+				s.removeIndexer()
+			case confirmRevert:
+				s.revert()
+			}
+		case "t":
+			if s.confirming == confirmSave && svc.Probe != nil {
+				return s.testThenSave(svc)
+			}
 		case "n", "esc":
 			s.confirming = confirmNone
 		}
 		return s, nil
 	}
 	if s.editing != nil {
-		return s.editKey(msg, key)
+		return s.editKey(msg, key, svc)
 	}
 	if s.imp != nil {
 		return s.impKey(msg, key, svc)
@@ -191,7 +215,7 @@ func (s settingsModel) key(msg tea.KeyPressMsg, svc Services) (settingsModel, te
 	if s.capture != nil {
 		return s.captureKey(msg, key)
 	}
-	return s.navKey(msg, key, svc)
+	return s.navKey(key, svc)
 }
 
 // captureKey binds a key row to the pressed key. Fixed keys and keys
@@ -204,7 +228,7 @@ func (s settingsModel) captureKey(msg tea.KeyPressMsg, key string) (settingsMode
 		return s, nil
 	}
 	if slices.Contains(config.FixedKeys, key) {
-		s.err = key + " can't be rebound"
+		s.rowErr(key + " can't be rebound")
 		return s, nil
 	}
 	alias := s.draft.Keys.CoverAlias()
@@ -214,7 +238,7 @@ func (s settingsModel) captureKey(msg tea.KeyPressMsg, key string) (settingsMode
 		}
 		other := r.f.value(s.draft, r.ix)
 		if other == key || (r.f.label == "Open cover" && alias != "" && alias == key) {
-			s.err = key + " is taken by " + r.f.label
+			s.rowErr(key + " is taken by " + r.f.label)
 			return s, nil
 		}
 	}
@@ -247,52 +271,126 @@ func (s settingsModel) detached() settingsModel {
 	return s
 }
 
-// editKey handles presses while a field editor is open.
-func (s settingsModel) editKey(msg tea.KeyPressMsg, key string) (settingsModel, tea.Cmd) {
+// rowErr shows a problem under the focused row; noteErr under the panels.
+func (s *settingsModel) rowErr(text string)  { s.err, s.errRow = text, true }
+func (s *settingsModel) noteErr(text string) { s.err, s.errRow = text, false }
+
+// commit closes the editor and keeps its value. A value its field refuses
+// leaves the editor open with the reason under it.
+func (s *settingsModel) commit() bool {
 	e := s.editing
-	current := e.current(s.draft)
-	write := func(v string) { e.write(s.draft, v) }
+	v := e.current(s.draft)
+	if e.f.kind != fieldSecret {
+		v = strings.TrimSpace(v)
+	}
+	if e.f.check != nil {
+		if err := e.f.check(v); err != nil {
+			s.rowErr(err.Error())
+			return false
+		}
+	}
+	if e.fresh {
+		v = e.before // an untouched secret keeps its value
+	}
+	_ = e.f.store(s.draft, e.ix, v)
+	s.editing = nil
+	s.err = ""
+	return true
+}
+
+// insert puts text in at the cursor, or refuses it whole when it is too
+// long: a silently shortened key would look saved and never work.
+func (s *settingsModel) insert(text string) {
+	e := s.editing
+	r := []rune(e.current(s.draft))
+	if cells(string(r))+cells(text) > editMax {
+		s.rowErr(fmt.Sprintf("Too long: the limit is %d characters", editMax))
+		return
+	}
+	at := min(e.at, len(r))
+	add := []rune(text)
+	e.write(s.draft, string(slices.Concat(r[:at], add, r[at:])))
+	e.at = at + len(add)
+	s.err = ""
+}
+
+// editKey handles presses while a field editor is open.
+func (s settingsModel) editKey(msg tea.KeyPressMsg, key string, svc Services) (settingsModel, tea.Cmd) {
+	e := s.editing
+	r := []rune(e.current(s.draft))
+	at := min(e.at, len(r))
+	// remove deletes the runes from a up to b and leaves the cursor at a.
+	remove := func(a, b int) {
+		if a < b {
+			e.write(s.draft, string(slices.Concat(r[:a], r[b:])))
+			e.at = a
+			s.err = ""
+		}
+	}
+	// A secret shows only its length, so its cursor stays at the end.
+	secret := e.f.kind == fieldSecret
 	switch key {
 	case "enter":
-		if e.f.check != nil {
-			if err := e.f.check(current); err != nil {
-				s.err = err.Error()
-				return s, nil
+		s.commit()
+	case "ctrl+s":
+		if s.commit() {
+			return s.save(svc)
+		}
+	case "up", "shift+tab":
+		if s.commit() {
+			s.field = max(s.field-1, 0)
+		}
+	case "down":
+		if s.commit() {
+			s.field = min(s.field+1, len(s.rows())-1)
+		}
+	case "tab":
+		// Tab fills a form in one pass: keep this value, edit the next.
+		if rows := s.rows(); s.commit() && s.field < len(rows)-1 {
+			s.field++
+			if next := rows[s.field]; next.editable() && !s.lockedRow(next) {
+				s.beginEdit(next)
 			}
 		}
-		switch {
-		case e.deferred:
-			_ = e.f.store(s.draft, e.ix, e.buf)
-		case e.fresh:
-			_ = e.f.store(s.draft, e.ix, e.before) // an untouched secret keeps its value
-		}
-		s.editing = nil
-		s.err = ""
 	case "esc":
 		if !e.deferred {
 			_ = e.f.store(s.draft, e.ix, e.before)
 		}
 		s.editing = nil
 		s.err = ""
-	case "backspace":
-		v := []rune(current)
-		if len(v) > 0 {
-			write(string(v[:len(v)-1]))
+	case "left":
+		if !secret {
+			e.at = max(at-1, 0)
 		}
+	case "right":
+		e.at = min(at+1, len(r))
+	case "home", "ctrl+a":
+		if !secret {
+			e.at = 0
+		}
+	case "end", "ctrl+e":
+		e.at = len(r)
+	case "backspace":
+		remove(max(at-1, 0), at)
+	case "delete":
+		remove(at, min(at+1, len(r)))
 	case "ctrl+u":
-		write("")
+		e.write(s.draft, "")
+		e.at = 0
+		s.err = ""
 	default:
-		if ch := printable(msg, key); ch != "" && cells(current)+cells(ch) <= 120 {
-			write(current + ch)
+		if ch := printable(msg, key); ch != "" {
+			s.insert(ch)
 		}
 	}
 	return s, nil
 }
 
-// paste inserts bracketed-paste text into the open editor, opening one for
-// the focused field first, the way typing does. Line breaks are stripped;
-// a pasted secret stays hidden behind its length. With the import dialog
-// open the text goes to the focused import row instead.
+// paste inserts bracketed-paste text at the cursor of the open editor. On a
+// row at rest it opens the editor and replaces the value, as pasting over a
+// selected field would; esc brings the old one back. Line breaks are
+// stripped; a pasted secret stays hidden behind its length. With the import
+// dialog open the text goes to the focused import row instead.
 func (s settingsModel) paste(text string) settingsModel {
 	text = strings.NewReplacer("\r", "", "\n", "").Replace(text)
 	if text == "" || s.confirming != confirmNone || s.capture != nil {
@@ -306,29 +404,19 @@ func (s settingsModel) paste(text string) settingsModel {
 			return s
 		}
 		rows := s.rows()
-		if s.field >= len(rows) {
+		if s.field >= len(rows) || !rows[s.field].editable() {
 			return s
 		}
-		cur := rows[s.field]
-		if cur.f == nil || cur.list || cur.f.kind == fieldChoice || cur.f.kind == fieldKey {
-			return s
-		}
-		s.beginEdit(cur, "")
+		s.beginEdit(rows[s.field])
 		if s.editing == nil {
 			return s // a locked field
 		}
-	}
-	e := s.editing
-	v := e.current(s.draft)
-	for _, r := range text {
-		if cells(v)+cells(string(r)) > 120 {
-			break
+		if s.editing.f.kind != fieldSecret {
+			s.editing.write(s.draft, "")
+			s.editing.at = 0
 		}
-		v += string(r)
 	}
-	if v != e.current(s.draft) {
-		e.write(s.draft, v)
-	}
+	s.insert(text)
 	return s
 }
 
@@ -347,7 +435,7 @@ func printable(msg tea.KeyPressMsg, key string) string {
 }
 
 // navKey moves the cursor, opens editors and runs the section commands.
-func (s settingsModel) navKey(msg tea.KeyPressMsg, key string, svc Services) (settingsModel, tea.Cmd) {
+func (s settingsModel) navKey(key string, svc Services) (settingsModel, tea.Cmd) {
 	rows := s.rows()
 	if len(rows) > 0 && s.field >= len(rows) {
 		s.field = len(rows) - 1
@@ -356,42 +444,68 @@ func (s settingsModel) navKey(msg tea.KeyPressMsg, key string, svc Services) (se
 	if len(rows) > 0 {
 		cur = rows[s.field]
 	}
-	if s.listFocus {
-		switch key {
-		case "up":
-			s.section, s.field, s.err = max(s.section-1, 0), 0, ""
-		case "down":
-			s.section, s.field, s.err = min(s.section+1, len(settingsSections)-1), 0, ""
-		case "enter", "space", "tab", "shift+tab":
-			s.listFocus = false
-		case "ctrl+s":
-			return s.save(svc)
+	switch key {
+	case "ctrl+s":
+		return s.save(svc)
+	case "ctrl+r":
+		if s.dirty() {
+			s.confirming = confirmRevert
 		}
 		return s, nil
 	}
+	if s.listFocus {
+		to := s.section
+		switch key {
+		case "up", "k":
+			to = max(to-1, 0)
+		case "down", "j":
+			to = min(to+1, len(settingsSections)-1)
+		case "home", "g":
+			to = 0
+		case "end", "G":
+			to = len(settingsSections) - 1
+		case "enter", "space", "right", "tab", "shift+tab":
+			s.listFocus = false
+		}
+		if to != s.section {
+			s.section, s.field, s.err = to, 0, ""
+		}
+		return s, nil
+	}
+	move := func(to int) {
+		s.field, s.err = min(max(to, 0), len(rows)-1), ""
+	}
 	switch key {
-	case "up":
-		s.field = max(s.field-1, 0)
-	case "down":
-		s.field = min(s.field+1, len(rows)-1)
-	case "tab", "shift+tab":
-		s.listFocus = true
-	case "left", "right":
+	case "up", "k":
+		move(s.field - 1)
+	case "down", "j":
+		move(s.field + 1)
+	case "home", "g":
+		move(0)
+	case "end", "G":
+		move(len(rows) - 1)
+	case "left", "tab", "shift+tab":
+		// Left always leads back to the sections, whatever the row holds.
+		s.listFocus, s.err = true, ""
+	case "right":
 		if cur.f != nil && cur.f.kind == fieldChoice {
-			s.cycleChoice(cur, key == "right")
+			s.cycleChoice(cur, true)
 		}
 	case "space", "enter":
 		switch {
 		case cur.f != nil && cur.f.kind == fieldChoice:
 			s.cycleChoice(cur, true)
-		case cur.list && key == "enter":
+		case cur.list && s.open == cur.ix:
+			s.open = -1
+			s.field = cur.ix
+		case cur.list:
 			s.open = cur.ix
 			s.field = cur.ix + 1
 		case cur.f != nil && cur.f.kind == fieldKey:
 			s.capture = &settingsEdit{f: cur.f, ix: cur.ix}
 			s.err = ""
 		case cur.f != nil:
-			s.beginEdit(cur, "")
+			s.beginEdit(cur)
 		}
 	case "t":
 		if cur.target != "" {
@@ -411,8 +525,6 @@ func (s settingsModel) navKey(msg tea.KeyPressMsg, key string, svc Services) (se
 			s.deleteIdx = cur.ix
 			s.confirmText = s.indexerLabel(cur.ix)
 		}
-	case "ctrl+s":
-		return s.save(svc)
 	case "ctrl+u":
 		if cur.f != nil && cur.f.kind == fieldSecret {
 			if _, ok := s.envLocked(cur); !ok {
@@ -420,15 +532,15 @@ func (s settingsModel) navKey(msg tea.KeyPressMsg, key string, svc Services) (se
 			}
 		}
 	case "esc":
-		if s.section == secIndexers && s.open >= 0 {
+		// Each esc goes one step out: error, indexer, sections.
+		switch {
+		case s.err != "":
+			s.err = ""
+		case s.section == secIndexers && s.open >= 0:
 			s.field = s.open
 			s.open = -1
-		} else if s.err != "" {
-			s.err = ""
-		}
-	default:
-		if ch := printable(msg, key); ch != "" && cur.f != nil && !cur.list && cur.f.kind != fieldChoice && cur.f.kind != fieldKey {
-			s.beginEdit(cur, ch)
+		default:
+			s.listFocus = true
 		}
 	}
 	return s, nil
@@ -437,7 +549,7 @@ func (s settingsModel) navKey(msg tea.KeyPressMsg, key string, svc Services) (se
 // cycleChoice moves a choice field one option over, wrapping. A choice the
 // process environment overrides stays put.
 func (s *settingsModel) cycleChoice(r settingsRow, forward bool) {
-	if _, ok := s.envLocked(r); ok {
+	if s.lockedRow(r) {
 		return
 	}
 	opts := r.f.opts
@@ -448,35 +560,51 @@ func (s *settingsModel) cycleChoice(r settingsRow, forward bool) {
 	}
 	next := opts[(at+step+len(opts))%len(opts)]
 	if err := r.f.store(s.draft, r.ix, next); err != nil {
-		s.err = err.Error()
+		s.rowErr(err.Error())
 	}
 }
 
-// beginEdit opens the editor for a field row, seeding it with the pressed
-// character. Secret editors always start from nothing, so stored values
-// never reach the screen and typing builds the new value. A row the process
-// environment overrides never opens: its value is not the file's to change.
-func (s *settingsModel) beginEdit(r settingsRow, ch string) {
+// lockedRow reports a row that takes no edits, and says why under it.
+func (s *settingsModel) lockedRow(r settingsRow) bool {
+	if o, ok := s.envLocked(r); ok {
+		s.rowErr("Set by $" + o.Var + " in your environment; change it there")
+		return true
+	}
+	if r.f.locked != nil && r.f.locked(s.draft, s.saved, r.ix) {
+		s.rowErr("The name can't change once saved, because your history uses it. Change Label instead")
+		return true
+	}
+	return false
+}
+
+// beginEdit opens the editor for a field row with the cursor at the end.
+// Secret editors always start from nothing, so stored values never reach the
+// screen and typing builds the new value. A locked row never opens.
+func (s *settingsModel) beginEdit(r settingsRow) {
+	if s.lockedRow(r) {
+		return
+	}
 	f := r.f
-	if f.locked != nil && f.locked(s.draft, s.saved, r.ix) {
-		return
-	}
-	if _, ok := s.envLocked(r); ok {
-		return
-	}
 	e := &settingsEdit{f: f, ix: r.ix, deferred: f.deferred}
 	e.before = f.value(s.draft, r.ix)
-	switch {
-	case f.deferred:
-		e.buf = e.before + ch
-	case f.kind == fieldSecret:
-		e.fresh = ch == ""
-		_ = f.store(s.draft, r.ix, ch)
-	case ch != "":
-		_ = f.store(s.draft, r.ix, e.before+ch)
+	if f.deferred {
+		e.buf = e.before
+	}
+	if f.kind == fieldSecret {
+		e.fresh = true
+		_ = f.store(s.draft, r.ix, "")
+	} else {
+		e.at = len([]rune(e.before))
 	}
 	s.editing = e
 	s.err = ""
+}
+
+// revert drops every unsaved change.
+func (s *settingsModel) revert() {
+	s.draft = copySettings(s.saved)
+	s.open, s.field, s.err = -1, 0, ""
+	s.needSecret = map[string]bool{}
 }
 
 // addIndexer appends a unique, open, audiobook-ready indexer.
@@ -531,14 +659,29 @@ func (s settingsModel) testTarget(target string, svc Services) (settingsModel, t
 	}
 }
 
+// testThenSave tests the services the save prompt named and saves by itself
+// if they all pass; a failure brings the prompt back.
+func (s settingsModel) testThenSave(svc Services) (settingsModel, tea.Cmd) {
+	s.confirming = confirmNone
+	s.saveAfter = true
+	var cmds []tea.Cmd
+	for _, target := range s.saveTargets {
+		var cmd tea.Cmd
+		s, cmd = s.testTarget(target, svc)
+		cmds = append(cmds, cmd)
+	}
+	return s, tea.Batch(cmds...)
+}
+
 // save validates the draft, then asks about services that changed without a
 // passing test. The question leads so it survives a narrow terminal.
 func (s settingsModel) save(svc Services) (settingsModel, tea.Cmd) {
 	s.err = ""
 	if err := s.draft.ValidateForSave(); err != nil {
-		s.err = err.Error()
+		s.showInvalid(err)
 		return s, nil
 	}
+	s.saveTargets = nil
 	var failed, untested []string
 	for _, target := range s.targets() {
 		if serviceSnapshot(s.draft, target) == serviceSnapshot(s.saved, target) {
@@ -548,10 +691,12 @@ func (s settingsModel) save(svc Services) (settingsModel, tea.Cmd) {
 		if ok && res.tested != nil && serviceSnapshot(res.tested, target) == serviceSnapshot(s.draft, target) {
 			if !res.ok {
 				failed = append(failed, s.serviceLabel(target))
+				s.saveTargets = append(s.saveTargets, target)
 			}
 			continue
 		}
 		untested = append(untested, s.serviceLabel(target))
+		s.saveTargets = append(s.saveTargets, target)
 	}
 	if len(failed)+len(untested) > 0 {
 		var parts []string
@@ -562,10 +707,70 @@ func (s settingsModel) save(svc Services) (settingsModel, tea.Cmd) {
 			parts = append(parts, "untested: "+strings.Join(untested, ", "))
 		}
 		s.confirming = confirmSave
-		s.confirmText = "Save anyway? y/n — " + strings.Join(parts, "; ")
+		s.confirmText = "Save anyway? y/n, or t to test and then save — " + strings.Join(parts, "; ")
 		return s, nil
 	}
 	return s, s.doSave(svc)
+}
+
+// showInvalid takes the cursor to the field a refused save is about and puts
+// the reason under it, in the screen's words rather than config.toml's. When
+// a pair is half filled in, the empty half is the one to go to.
+func (s *settingsModel) showInvalid(err error) {
+	text := err.Error()
+	type place struct{ section, open, field int }
+	var found *place
+	foundEmpty := false
+	consider := func(at place, empty bool) {
+		if found == nil || (empty && !foundEmpty) {
+			found, foundEmpty = &at, empty
+		}
+	}
+	for i, ix := range s.draft.Indexers {
+		prefix := fmt.Sprintf("indexers[%d].", i)
+		if !strings.Contains(text, prefix) {
+			continue
+		}
+		for j, f := range indexerFields {
+			if f.fileKey != "" && strings.Contains(text, f.fileKey) {
+				consider(place{secIndexers, i, i + 1 + j}, f.value(s.draft, i) == "")
+			}
+		}
+		text = strings.ReplaceAll(text, prefix, ixLabel(ix)+" ")
+	}
+	for sec, section := range settingsSections {
+		for j, f := range section.fields {
+			at := place{sec, -1, j}
+			value := f.value(s.draft, -1)
+			if f.check != nil {
+				if bad := f.check(value); bad != nil {
+					s.section, s.open, s.field, s.listFocus = sec, -1, j, false
+					s.rowErr(bad.Error())
+					return
+				}
+			}
+			if f.envKey == nil || f.target == "" {
+				continue
+			}
+			key := f.envKey(s.draft, -1)
+			table := key[:strings.LastIndex(key, ".")]
+			login := f.label == "Username" || f.label == "Password"
+			switch name := serviceNames[f.target]; {
+			case strings.Contains(text, key):
+				consider(at, value == "")
+				text = strings.ReplaceAll(text, key, name+" "+f.label)
+			case login && (strings.HasPrefix(text, table+" ") || strings.HasPrefix(text, name+" requires both")):
+				consider(at, value == "")
+				text = strings.Replace(text, table, name, 1)
+			}
+		}
+	}
+	if found == nil {
+		s.noteErr(text)
+		return
+	}
+	s.section, s.open, s.field, s.listFocus = found.section, found.open, found.field, false
+	s.rowErr(text)
 }
 
 // doSave hands svc.Save the normalised shape Save itself writes, and the
@@ -617,20 +822,25 @@ func (s settingsModel) indexerLabelByName(name string) string {
 	return name
 }
 
-// hints is the footer line for the current state, for Task 12 to render.
+// hints is the footer line for the current state. It names the way to the
+// section list and fits 80 columns in every state.
 func (s settingsModel) hints() string {
 	switch {
 	case s.confirming == confirmSave:
-		return "y save · n cancel"
+		return "y save · t test, then save · n cancel"
 	case s.confirming == confirmDelete:
 		return "y remove · n cancel"
+	case s.confirming == confirmRevert:
+		return "y undo · n cancel"
+	case s.saveAfter:
+		return "testing, then saving · any key stops the save"
 	case s.capture != nil:
 		return "press a key · esc cancel"
 	case s.editing != nil:
 		if s.editing.f.kind == fieldSecret {
-			return "type new value · enter save · esc cancel · ctrl+u clear"
+			return "type or paste the new value · enter done · tab next · esc cancel"
 		}
-		return "enter save · esc cancel"
+		return "enter done · tab next · ←→ move · ctrl+u clear · esc cancel"
 	case s.imp != nil && len(s.imp.replace) > 0:
 		return "y replace · n skip · esc close"
 	case s.imp != nil && s.imp.offers:
@@ -638,19 +848,22 @@ func (s settingsModel) hints() string {
 	case s.imp != nil:
 		return "↑↓ move · enter fetch · esc close"
 	case s.listFocus:
-		return "↑↓ move · enter open · tab form · ctrl+s save · esc back"
+		return "↑↓ section · → or enter open · ctrl+s save · esc home"
 	case s.section == secIndexers:
-		return "↑↓ move · enter edit · a add · x remove · i import · t test · ctrl+s save · esc back"
+		return "← sections · enter edit · a add · x remove · i import · t test · ctrl+s save"
 	case s.section == secDownloaders:
-		return "↑↓ move · enter edit · i import · t test · ctrl+s save · esc back"
+		return "← sections · ↑↓ move · enter edit · i import · t test · ctrl+s save"
+	case s.section == secDisplay:
+		return "← sections · enter change · ctrl+s save"
+	case s.section == secTheme || s.section == secKeys:
+		return "← sections · ↑↓ move · enter edit · ctrl+s save"
 	default:
-		return "↑↓ move · enter edit · t test · ctrl+s save · esc back"
+		return "← sections · ↑↓ move · enter edit · t test · ctrl+s save"
 	}
 }
 
 // consumesEsc reports whether esc belongs to the model rather than to
-// leaving the screen.
+// leaving the screen: only the section list, at rest, gives it up.
 func (s settingsModel) consumesEsc() bool {
-	return s.editing != nil || s.capture != nil || s.imp != nil || s.confirming != confirmNone || s.err != "" ||
-		(s.section == secIndexers && s.open >= 0 && !s.listFocus)
+	return !s.listFocus || s.editing != nil || s.capture != nil || s.imp != nil || s.confirming != confirmNone || s.err != ""
 }

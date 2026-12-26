@@ -130,6 +130,7 @@ func NewApp(cfg *config.Config, noColor bool) App {
 		keys = cfg.Keys
 	}
 	m := App{config: cfg, ctx: context.Background(), width: 80, height: 24, noColor: noColor, pal: themePalette(cfg, nil), keys: newBindings(keys), settings: newSettings(cfg), results: resultsModel{title: "No search yet"}}
+	m.settings.listFocus = true // F5 opens on the section list
 	if cfg != nil && !cfg.Exists {
 		// With nothing on disk yet, the first screen is the setup form.
 		m.screen = screenSettings

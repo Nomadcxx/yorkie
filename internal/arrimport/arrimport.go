@@ -76,7 +76,7 @@ func New(kind Kind, baseURL, apiKey string) (*Client, error) {
 	if apiKey == "" {
 		return nil, errors.New("an API key is required")
 	}
-	// httpx.New enforces the same endpoint rules config's checkEndpoint does.
+	// httpx.New enforces the same endpoint rules config's CheckEndpoint does.
 	hc, err := httpx.New(baseURL, nil)
 	if err != nil {
 		return nil, err
