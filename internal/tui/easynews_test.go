@@ -15,15 +15,26 @@ func TestSettingsShowsEasyNews(t *testing.T) {
 	for _, r := range s.rows() {
 		labels = append(labels, r.label)
 	}
-	if got := strings.Join(labels[:4], ","); got != "URL,API key,Username,Password" {
+	if got := strings.Join(labels[:6], ","); got != "URL,API key,Username,Password,Username,Password" {
 		t.Fatalf("rows %s", got)
 	}
-	s.field = 2 // the username row, for its help
+	s.field = 4 // the username row, for its help
 	view := settingsView(s, 100, 24)
-	if !strings.Contains(view, "finds abook.link posts too old for the free indexes") || !strings.Contains(view, "EasyNews") || !strings.Contains(view, "9 chars") || strings.Contains(view, "easy-pass") {
+	if !strings.Contains(view, "finds abook.link posts the free indexes miss") || !strings.Contains(view, "EasyNews") || !strings.Contains(view, "9 chars") || strings.Contains(view, "easy-pass") {
 		t.Fatalf("view:\n%s", view)
 	}
-	if err := lockedNameField().check("easynews"); err == nil {
-		t.Error("a new indexer took the reserved name")
+	// A short screen says that fields are hidden, until the last one shows.
+	s.field = 0
+	if view := settingsView(s, 80, 20); !strings.Contains(view, "↓ ") || !strings.Contains(view, " more") {
+		t.Fatalf("no sign of the hidden fields:\n%s", view)
+	}
+	s.field = len(s.rows()) - 1
+	if view := settingsView(s, 80, 20); strings.Contains(view, " more") {
+		t.Fatalf("still says more at the end:\n%s", view)
+	}
+	for _, name := range []string{"nzbking", "easynews"} {
+		if err := lockedNameField().check(name); err == nil {
+			t.Errorf("a new indexer took the reserved name %s", name)
+		}
 	}
 }

@@ -43,7 +43,9 @@ Set `ABOOKLINK_URL` and `ABOOKLINK_API_KEY` (a "Look up and unlock" key) to incl
 
 These checks browse all nine categories on both sources, open one entry's details per source and decode its cover. They then run the downloader and Audiobookshelf checks. They never thank, download or control a job. Backend failures are logged as `BLOCKED` without failing the test.
 
-To check EasyNews, set `EASYNEWS_USERNAME` and `EASYNEWS_PASSWORD` in `.env`. The
+To check EasyNews, set `EASYNEWS_USERNAME` and `EASYNEWS_PASSWORD` in `.env`. For
+NZBKing, set the `NZBKING_` pair and put `NZBKING` for `EASYNEWS` and `NZBKing`
+for `EasyNews` in the command. The
 test signs in, then fetches the NZB for a search code you type. It sends nothing
 to a downloader and never prints the code.
 

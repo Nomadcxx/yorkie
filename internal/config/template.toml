@@ -5,7 +5,11 @@
 url = {{quote .AbookURL}}
 api_key = {{quote .AbookAPIKey}}             # a "Look up and unlock" key from your abook.link Security page
 
-[sources.easynews]       # looks up abook.link releases too old for the free indexes
+[sources.nzbking]        # a free account; looks up abook.link releases first
+username = {{quote .NZBKingUsername}}
+password = {{quote .NZBKingPassword}}
+
+[sources.easynews]       # looks up abook.link releases the free indexes miss
 username = {{quote .EasyNewsUsername}}
 password = {{quote .EasyNewsPassword}}
 

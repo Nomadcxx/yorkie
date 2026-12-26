@@ -326,6 +326,9 @@ func (s settingsModel) formLines(width, avail int, st style) []string {
 	}
 	from := max(last-avail, 0)
 	from = min(from, first)
+	if below := len(lines) - from - avail; below > 0 && help != nil {
+		help[0] = st.dim(fit(fmt.Sprintf("  ↓ %d more", below), width))
+	}
 	lines = lines[from:min(from+avail, len(lines))]
 	if help != nil {
 		lines = append(lines, make([]string, avail-len(lines))...)

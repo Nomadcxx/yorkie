@@ -22,6 +22,7 @@ const (
 
 type Config struct {
 	AbookURL, AbookAPIKey                                            string
+	NZBKingUsername, NZBKingPassword                                 string
 	EasyNewsUsername, EasyNewsPassword                               string
 	BayURL, BayUsername, BayPassword                                 string
 	QBittorrentURL, QBittorrentUsername, QBittorrentPassword         string
@@ -55,6 +56,7 @@ type EnvOverride struct {
 // and scripts. The indexer ones only override an indexer of that name.
 var keys = []string{
 	"ABOOKLINK_URL", "ABOOKLINK_API_KEY",
+	"NZBKING_USERNAME", "NZBKING_PASSWORD",
 	"EASYNEWS_USERNAME", "EASYNEWS_PASSWORD",
 	"AUDIOBOOKBAY_URL", "AUDIOBOOKBAY_USERNAME", "AUDIOBOOKBAY_PASSWORD",
 	"QBITTORRENT_URL", "QBITTORRENT_USERNAME", "QBITTORRENT_PASSWORD", "QBITTORRENT_CATEGORY",
@@ -200,6 +202,7 @@ func tomlError(p string, err error) error {
 // place; service fields have no default and are taken as given.
 func merge(cfg *Config, f *fileConfig) {
 	cfg.AbookURL, cfg.AbookAPIKey = f.Sources.Abooklink.URL, f.Sources.Abooklink.APIKey
+	cfg.NZBKingUsername, cfg.NZBKingPassword = f.Sources.NZBKing.Username, f.Sources.NZBKing.Password
 	cfg.EasyNewsUsername, cfg.EasyNewsPassword = f.Sources.Easynews.Username, f.Sources.Easynews.Password
 	cfg.BayURL, cfg.BayUsername, cfg.BayPassword = f.Sources.Audiobookbay.URL, f.Sources.Audiobookbay.Username, f.Sources.Audiobookbay.Password
 	q, s := f.Downloaders.QBittorrent, f.Downloaders.SABnzbd
@@ -300,6 +303,8 @@ func envFields(cfg *Config) []struct {
 	}{
 		{"ABOOKLINK_URL", "sources.abooklink.url", &cfg.AbookURL},
 		{"ABOOKLINK_API_KEY", "sources.abooklink.api_key", &cfg.AbookAPIKey},
+		{"NZBKING_USERNAME", "sources.nzbking.username", &cfg.NZBKingUsername},
+		{"NZBKING_PASSWORD", "sources.nzbking.password", &cfg.NZBKingPassword},
 		{"EASYNEWS_USERNAME", "sources.easynews.username", &cfg.EasyNewsUsername},
 		{"EASYNEWS_PASSWORD", "sources.easynews.password", &cfg.EasyNewsPassword},
 		{"AUDIOBOOKBAY_URL", "sources.audiobookbay.url", &cfg.BayURL},
@@ -419,6 +424,7 @@ func Normalised(c *Config) *Config {
 func (c *Config) Redacted() string {
 	lines := []string{
 		fmt.Sprintf("abook.link configured=%t", c.AbookEnabled()),
+		fmt.Sprintf("NZBKing configured=%t", c.NZBKingEnabled()),
 		fmt.Sprintf("EasyNews configured=%t", c.EasyNewsEnabled()),
 		fmt.Sprintf("AudioBookBay configured=%t", c.BayURL != ""),
 	}

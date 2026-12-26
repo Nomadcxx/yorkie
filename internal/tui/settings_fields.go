@@ -128,16 +128,22 @@ func (s settingsModel) envLocked(r settingsRow) (config.EnvOverride, bool) {
 	return o, ok
 }
 
-// sourcesFields edits the two source services and the EasyNews login that
-// looks up abook.link releases.
+// sourcesFields edits the two source services and the NZBKing and EasyNews
+// logins that look up abook.link releases.
 var sourcesFields = []settingsField{
 	envField(fieldText, "URL", "abooklink", "sources.abooklink.url",
 		func(c *config.Config) string { return c.AbookURL },
 		func(c *config.Config, v string) { c.AbookURL = v }).asURL().helped("The abook.link address: https://abook.link"),
 	abookAPIKeyField(),
+	envField(fieldText, "Username", "nzbking", "sources.nzbking.username",
+		func(c *config.Config) string { return c.NZBKingUsername },
+		func(c *config.Config, v string) { c.NZBKingUsername = v }).helped("A free account from nzbking.com. Yorkie looks for abook.link posts there first."),
+	envField(fieldSecret, "Password", "nzbking", "sources.nzbking.password",
+		func(c *config.Config) string { return c.NZBKingPassword },
+		func(c *config.Config, v string) { c.NZBKingPassword = v }).helped("NZBKing gives out NZBs only when signed in. It has no password recovery."),
 	envField(fieldText, "Username", "easynews", "sources.easynews.username",
 		func(c *config.Config) string { return c.EasyNewsUsername },
-		func(c *config.Config, v string) { c.EasyNewsUsername = v }).helped("Your EasyNews login. It finds abook.link posts too old for the free indexes."),
+		func(c *config.Config, v string) { c.EasyNewsUsername = v }).helped("Your EasyNews login. It finds abook.link posts the free indexes miss."),
 	envField(fieldSecret, "Password", "easynews", "sources.easynews.password",
 		func(c *config.Config) string { return c.EasyNewsPassword },
 		func(c *config.Config, v string) { c.EasyNewsPassword = v }).helped("EasyNews only finds the NZB. SABnzbd still needs a Usenet provider that has the files."),
@@ -194,8 +200,8 @@ func lockedNameField() settingsField {
 	f.help = "A short id: lower-case letters, digits and dashes. It can't change once saved."
 	// A saved indexer of this name keeps working, so Validate allows it.
 	f.check = func(v string) error {
-		if v == "easynews" {
-			return errors.New("easynews is reserved for the EasyNews login")
+		if v == "nzbking" || v == "easynews" {
+			return fmt.Errorf("%s is reserved for the %s login", v, serviceNames[v])
 		}
 		return nil
 	}
@@ -389,6 +395,7 @@ var settingsSections = []struct {
 // serviceNames label the fixed services in the save prompt.
 var serviceNames = map[string]string{
 	"abooklink":      "abook.link",
+	"nzbking":        "NZBKing",
 	"easynews":       "EasyNews",
 	"audiobookbay":   "AudioBookBay",
 	"qbittorrent":    "qBittorrent",
@@ -403,6 +410,8 @@ func serviceSnapshot(c *config.Config, target string) string {
 	switch target {
 	case "abooklink":
 		return strings.Join([]string{c.AbookURL, c.AbookAPIKey}, "\x00")
+	case "nzbking":
+		return strings.Join([]string{c.NZBKingUsername, c.NZBKingPassword}, "\x00")
 	case "easynews":
 		return strings.Join([]string{c.EasyNewsUsername, c.EasyNewsPassword}, "\x00")
 	case "audiobookbay":

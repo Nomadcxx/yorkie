@@ -75,10 +75,11 @@ yorkie setup
 Setup opens Settings. Add one source to start searching. AudioBookBay and
 abook.link also support category browsing. To enable abook.link, create a
 "Look up and unlock" API key on your forum Security page and enter it in
-Settings. The free indexes only reach back so far, so add an EasyNews login
-there too if you want older abook.link releases; SABnzbd's own Usenet provider
-must still hold the posts. Add the downloader for the format you use and Audiobookshelf if
-you want to track library arrival.
+Settings. Add a free NZBKing login there too: Yorkie looks for abook.link
+releases on NZBKing first, then NZBIndex, EasyNews (if you have an account) and
+Binsearch. SABnzbd's own Usenet provider must still hold the posts. Add the
+downloader for the format you use and Audiobookshelf if you want to track
+library arrival.
 
 Move with `↑` `↓`, open a section with `Enter`, and switch between the section
 list and the form with `Tab`. Press `t` to test a service and `Ctrl+S` to

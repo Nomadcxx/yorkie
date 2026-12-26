@@ -186,16 +186,17 @@ type fileAbooklink struct {
 	Password string `toml:"password"`
 }
 
-// fileEasynews is the account that looks up abook.link releases. It is no
-// source of its own, so it has no URL to set.
-type fileEasynews struct {
+// fileLogin is an account that looks up abook.link releases. It is no source
+// of its own, so it has no URL to set.
+type fileLogin struct {
 	Username string `toml:"username"`
 	Password string `toml:"password"`
 }
 
 type fileSources struct {
 	Abooklink    fileAbooklink `toml:"abooklink"`
-	Easynews     fileEasynews  `toml:"easynews"`
+	NZBKing      fileLogin     `toml:"nzbking"`
+	Easynews     fileLogin     `toml:"easynews"`
 	Audiobookbay fileService   `toml:"audiobookbay"`
 }
 
@@ -261,6 +262,11 @@ func (c *Config) AbookEnabled() bool {
 	return c.AbookURL != "" && c.AbookAPIKey != ""
 }
 
+// NZBKingEnabled reports whether an NZBKing login is set.
+func (c *Config) NZBKingEnabled() bool {
+	return c.NZBKingUsername != "" && c.NZBKingPassword != ""
+}
+
 // EasyNewsEnabled reports whether an EasyNews login is set.
 func (c *Config) EasyNewsEnabled() bool {
 	return c.EasyNewsUsername != "" && c.EasyNewsPassword != ""
@@ -289,6 +295,7 @@ func (c *Config) Validate() error {
 		return errors.New("sources.abooklink.api_key must start with abook_")
 	}
 	for _, s := range []struct{ table, username, password string }{
+		{"sources.nzbking", c.NZBKingUsername, c.NZBKingPassword},
 		{"sources.easynews", c.EasyNewsUsername, c.EasyNewsPassword},
 		{"sources.audiobookbay", c.BayUsername, c.BayPassword},
 		{"downloaders.qbittorrent", c.QBittorrentUsername, c.QBittorrentPassword},

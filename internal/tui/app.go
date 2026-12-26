@@ -809,6 +809,7 @@ func (m App) sourcesLines() []string {
 		st.accent("Sources"),
 		row("audiobookbay", c.BayURL != "", source("audiobookbay"), ""),
 		row("abooklink", c.AbookEnabled(), source("abooklink"), ""),
+		row("nzbking", c.NZBKingEnabled(), "", "finds abook.link posts first"),
 		row("easynews", c.EasyNewsEnabled(), "", "finds older abook.link posts"),
 	}
 	if len(c.Indexers) > 0 {

@@ -32,8 +32,8 @@ const probeTimeout = 15 * time.Second
 const importTimeout = 20 * time.Second
 
 // probe runs a single service's own health check without building the rest of
-// the runtime. Targets are "abooklink", "easynews", "audiobookbay", "qbittorrent",
-// "sabnzbd", "audiobookshelf" and "indexer:<name>".
+// the runtime. Targets are "abooklink", "nzbking", "easynews", "audiobookbay",
+// "qbittorrent", "sabnzbd", "audiobookshelf" and "indexer:<name>".
 //
 // Errors come back unchanged — the settings screen reads
 // newznab.MissingCategoryError to offer the categories the indexer lists —
@@ -66,6 +66,15 @@ func probe(ctx context.Context, cfg *config.Config, target string) error {
 			return errors.New(`abook.link key can search but cannot unlock; make a "Look up and unlock" key`)
 		}
 		return nil
+	case target == "nzbking":
+		if !cfg.NZBKingEnabled() {
+			return errors.New("NZBKing is not configured")
+		}
+		king, err := nzbsearch.NewNZBKing(nzbKingURL, cfg.NZBKingUsername, cfg.NZBKingPassword)
+		if err != nil {
+			return err
+		}
+		return king.Check(ctx)
 	case target == "easynews":
 		if !cfg.EasyNewsEnabled() {
 			return errors.New("EasyNews is not configured")

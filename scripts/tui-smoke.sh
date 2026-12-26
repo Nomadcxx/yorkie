@@ -470,11 +470,14 @@ run_matrix() {
 	sleep 0.3
 	cap settings-form
 	check "Right opens the form" "has 'The abook.link address'"
+	keys End
+	sleep 0.3
+	cap settings-end
+	check "settings masks a secret" "has 'set ·'"
 	keys Left
 	sleep 0.3
 	cap settings-list
 	check "Left returns to the section list" "! has 'The abook.link address'"
-	check "settings masks a secret" "has 'set ·'"
 	keys Escape
 	sleep 0.3
 	cap settings-esc

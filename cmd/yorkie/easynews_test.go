@@ -36,3 +36,33 @@ func TestProbeEasyNews(t *testing.T) {
 		t.Errorf("good login: %v", err)
 	}
 }
+
+func TestProbeNZBKing(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/signin.html":
+			w.Write([]byte(`<form action="/signin/"><input name="csrfmiddlewaretoken" value="t"></form>`))
+		case r.PostFormValue("current-password") == "right":
+			w.Write([]byte(`{"status":0}`))
+		default:
+			w.Write([]byte(`{"status":2}`))
+		}
+	}))
+	defer server.Close()
+	old := nzbKingURL
+	nzbKingURL = server.URL
+	defer func() { nzbKingURL = old }()
+
+	cfg := config.Default()
+	if err := probe(context.Background(), cfg, "nzbking"); err == nil || err.Error() != "NZBKing is not configured" {
+		t.Errorf("unset: %v", err)
+	}
+	cfg.NZBKingUsername, cfg.NZBKingPassword = "king-user", "wrong"
+	if err := probe(context.Background(), cfg, "nzbking"); err == nil || !strings.Contains(err.Error(), "service rejected authorization") {
+		t.Errorf("bad login: %v", err)
+	}
+	cfg.NZBKingPassword = "right"
+	if err := probe(context.Background(), cfg, "nzbking"); err != nil {
+		t.Errorf("good login: %v", err)
+	}
+}

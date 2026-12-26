@@ -59,3 +59,25 @@ func TestExistingIndexerNamedEasynewsLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNZBKingConfigRoundTrip(t *testing.T) {
+	p := writeConfig(t, "[sources.nzbking]\nusername = \"king-user\"\npassword = \"king-pass\"\n")
+	cfg, err := Load(p)
+	if err != nil || !cfg.NZBKingEnabled() {
+		t.Fatalf("load: %v", err)
+	}
+	if r := cfg.Redacted(); !strings.Contains(r, "NZBKing configured=true") || strings.Contains(r, "king-user") || strings.Contains(r, "king-pass") {
+		t.Errorf("redacted: %s", r)
+	}
+	if err := Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NZBKING_PASSWORD", "from-env")
+	if cfg, err = Load(p); err != nil || cfg.NZBKingUsername != "king-user" || cfg.NZBKingPassword != "from-env" || cfg.EnvOverrides["sources.nzbking.password"].FileValue != "king-pass" {
+		t.Fatalf("after save: %v", err)
+	}
+	t.Setenv("NZBKING_PASSWORD", "")
+	if _, err := Load(writeConfig(t, "[sources.nzbking]\nusername = \"king-user\"\n")); err == nil {
+		t.Error("half a login loaded")
+	}
+}

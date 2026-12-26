@@ -89,7 +89,7 @@ func TestEditInTheMiddle(t *testing.T) {
 // Tab keeps a value and opens the next field, so a login is one pass.
 func TestTabFillsTheForm(t *testing.T) {
 	s := newSettings(config.Default())
-	s.section, s.field = secSources, 2 // EasyNews username
+	s.section, s.field = secSources, 4 // EasyNews username
 	keys := append([]string{"enter"}, typed("me")...)
 	keys = append(append(keys, "tab"), typed("pw")...)
 	pressSettings(t, &s, Services{}, append(keys, "enter")...)
@@ -138,7 +138,7 @@ func TestInvalidSaveGoesToField(t *testing.T) {
 		section, field int
 		want           string
 	}{
-		"half a login":   {func(c *config.Config) { c.EasyNewsUsername = "me" }, secSources, 3, "EasyNews requires both"},
+		"half a login":   {func(c *config.Config) { c.EasyNewsUsername = "me" }, secSources, 5, "EasyNews requires both"},
 		"missing key":    {func(c *config.Config) { c.SABnzbdURL = "http://a" }, secDownloaders, 6, "SABnzbd URL and SABnzbd API key must be set together"},
 		"missing URL":    {func(c *config.Config) { c.AudiobookshelfAPIKey = "k" }, secLibrary, 0, "must be set together"},
 		"path root pair": {func(c *config.Config) { c.SABnzbdPathRoot = "/a" }, secLibrary, 3, "Audiobookshelf Path root"},

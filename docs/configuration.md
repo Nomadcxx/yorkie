@@ -55,13 +55,23 @@ existing file, ignored, and dropped on the next save.
 | `api_key` | string | empty | `abook_…` | "Look up and unlock" developer key from your forum Security page; must start with `abook_` |
 
 Unlocking a release gives Yorkie a search code. It looks the code up on
-EasyNews (if you have an account), then NZBIndex, then Binsearch, and sends the
-first NZB that matches to SABnzbd.
+NZBKing, NZBIndex, EasyNews and Binsearch, in that order, and sends the first
+NZB that matches to SABnzbd. NZBKing and EasyNews are skipped without a login.
+
+### NZBKing (`[sources.nzbking]`)
+
+NZBKing reaches back for years and is free, but it gives out NZBs only when you
+are signed in. Make an account at [nzbking.com](https://www.nzbking.com) and
+enter it here. The site has no password recovery.
+
+| Key | Type | Default | Example | Notes |
+| --- | --- | --- | --- | --- |
+| `username` | string | empty | `you` | set together with `password` |
+| `password` | string | empty | `your-password` | sent only to `www.nzbking.com` |
 
 ### EasyNews (`[sources.easynews]`)
 
-An EasyNews account finds abook.link releases that are too old for the free
-indexes. It is not a separate search source. Yorkie asks it only for the NZB,
+An EasyNews account finds abook.link releases that the free indexes miss. It is not a separate search source. Yorkie asks it only for the NZB,
 so SABnzbd's own Usenet provider must still hold the posts.
 
 | Key | Type | Default | Example | Notes |
@@ -103,7 +113,7 @@ colour = 211            # optional: 0–255 or "#rrggbb"
 
 | Key | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `name` | string | — | the id stored with every result, so history keeps working. Lower-case letters, digits and dashes, at most 32 characters, unique, and it cannot change later — Settings locks it once the file is saved. `audiobookbay`, `abooklink` and `easynews` are reserved |
+| `name` | string | — | the id stored with every result, so history keeps working. Lower-case letters, digits and dashes, at most 32 characters, unique, and it cannot change later — Settings locks it once the file is saved. `audiobookbay`, `abooklink`, `nzbking` and `easynews` are reserved |
 | `label` | string | the `name` | display name in the Sources list |
 | `url` | string | — | feed base URL, absolute http(s), no credentials, query or fragment |
 | `api_key` | string | — | set together with `url`; sent as an `apikey` query parameter |
@@ -211,6 +221,7 @@ environment, where they win over the file. Everything else is read from
 | Variables | Overrides |
 | --- | --- |
 | `ABOOKLINK_URL`, `ABOOKLINK_API_KEY` | `[sources.abooklink]` |
+| `NZBKING_USERNAME`, `NZBKING_PASSWORD` | `[sources.nzbking]` |
 | `EASYNEWS_USERNAME`, `EASYNEWS_PASSWORD` | `[sources.easynews]` |
 | `AUDIOBOOKBAY_URL`, `AUDIOBOOKBAY_USERNAME`, `AUDIOBOOKBAY_PASSWORD` | `[sources.audiobookbay]` |
 | `QBITTORRENT_URL`, `QBITTORRENT_USERNAME`, `QBITTORRENT_PASSWORD`, `QBITTORRENT_CATEGORY`, `QBITTORRENT_PATH_ROOT` | `[downloaders.qbittorrent]` |

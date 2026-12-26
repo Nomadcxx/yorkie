@@ -112,19 +112,19 @@ func TestEasyNewsFailureFallsThrough(t *testing.T) {
 		server := httptest.NewServer(handler)
 		var steps []grab.Step
 		ctx := grab.With(context.Background(), func(s grab.Step) { steps = append(steps, s) })
-		f := indexes{index: indexPage(indexRow(indexHit, code, true))}.finder(t, newEasy(t, server.URL), nil)
+		f := indexes{index: emptyIndex, binsearch: binsearchHit}.finder(t, nil, newEasy(t, server.URL), nil)
 		data, err := f.Find(ctx, code)
 		server.Close()
 		if err != nil || string(data) != nzb {
 			t.Errorf("%s: %v", want, err)
 		}
-		if len(steps) < 2 || steps[1].Text != "EasyNews: "+want {
+		if len(steps) < 4 || steps[3].Text != "EasyNews: "+want {
 			t.Errorf("%s: steps %+v", want, steps)
 		}
 	}
 	dead := httptest.NewServer(nil)
 	dead.Close()
-	f := indexes{index: indexPage(indexRow(indexHit, code, true))}.finder(t, newEasy(t, dead.URL), nil)
+	f := indexes{index: emptyIndex, binsearch: binsearchHit}.finder(t, nil, newEasy(t, dead.URL), nil)
 	if _, err := f.Find(context.Background(), code); err != nil {
 		t.Errorf("EasyNews down: %v", err)
 	}
@@ -135,11 +135,11 @@ func TestEasyNewsSecretsStayOut(t *testing.T) {
 	easy := easyServer(t, easyPage(easyFile("a", code, "A")), "<html>"+easySig+"</html>", &forms)
 	var seen strings.Builder
 	ctx := grab.With(context.Background(), func(s grab.Step) { seen.WriteString(s.Text + "\n") })
-	_, err := indexes{index: emptyIndex, binsearch: emptyBinsearch}.finder(t, easy, nil).Find(ctx, code)
+	_, err := indexes{index: emptyIndex, binsearch: emptyBinsearch}.finder(t, nil, easy, nil).Find(ctx, code)
 	if err == nil {
 		t.Fatal("expected a failure")
 	}
-	if want := "No index has this release. EasyNews: unusable NZB; NZBIndex: no match; Binsearch: no match."; err.Error() != want {
+	if want := "No index has this release. NZBIndex: no match; EasyNews: unusable NZB; Binsearch: no match." + hint; err.Error() != want {
 		t.Errorf("error %q, want %q", err, want)
 	}
 	seen.WriteString(err.Error())

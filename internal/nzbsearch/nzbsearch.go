@@ -43,12 +43,13 @@ var (
 var indexID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type Finder struct {
+	king             *NZBKing
 	easy             *EasyNews
 	index, binsearch *httpx.Client
 }
 
-// New builds a finder. easy is nil without an EasyNews account.
-func New(indexURL, binsearchURL string, easy *EasyNews) (*Finder, error) {
+// New builds a finder. king and easy are nil without an account there.
+func New(indexURL, binsearchURL string, king *NZBKing, easy *EasyNews) (*Finder, error) {
 	index, err := httpx.New(indexURL, nil)
 	if err != nil {
 		return nil, err
@@ -59,12 +60,12 @@ func New(indexURL, binsearchURL string, easy *EasyNews) (*Finder, error) {
 	}
 	index.SetTimeout(downloadTimeout)
 	binsearch.SetTimeout(downloadTimeout)
-	return &Finder{easy: easy, index: index, binsearch: binsearch}, nil
+	return &Finder{king: king, easy: easy, index: index, binsearch: binsearch}, nil
 }
 
-// Find tries EasyNews when configured, then NZBIndex, then Binsearch, and
-// returns the first validated NZB. EasyNews goes first because it reaches
-// back furthest. When every index fails, the error says what each answered.
+// Find tries NZBKing, NZBIndex, EasyNews and Binsearch in that order, leaving
+// out those that lack an account, and returns the first validated NZB. When
+// every index fails, the error says what each answered.
 func (f *Finder) Find(ctx context.Context, code string) ([]byte, error) {
 	code = strings.TrimSpace(code)
 	if len(code) < 6 || len(code) > 128 || strings.ContainsFunc(code, unicode.IsControl) {
@@ -74,10 +75,15 @@ func (f *Finder) Find(ctx context.Context, code string) ([]byte, error) {
 		key, name string
 		find      func(context.Context, string) ([]byte, error)
 	}
-	indexes := []index{{"nzbindex", "NZBIndex", f.nzbindex}, {"binsearch", "Binsearch", f.binsearchNZB}}
-	if f.easy != nil {
-		indexes = append([]index{{"easynews", "EasyNews", f.easy.find}}, indexes...)
+	var indexes []index
+	if f.king != nil {
+		indexes = append(indexes, index{"nzbking", "NZBKing", f.king.find})
 	}
+	indexes = append(indexes, index{"nzbindex", "NZBIndex", f.nzbindex})
+	if f.easy != nil {
+		indexes = append(indexes, index{"easynews", "EasyNews", f.easy.find})
+	}
+	indexes = append(indexes, index{"binsearch", "Binsearch", f.binsearchNZB})
 	var outcomes []string
 	for _, ix := range indexes {
 		grab.Report(ctx, ix.key, "Searching "+ix.name+"…", grab.Running)
@@ -99,7 +105,9 @@ func (f *Finder) Find(ctx context.Context, code string) ([]byte, error) {
 		outcomes = append(outcomes, text)
 	}
 	text := "No index has this release. " + strings.Join(outcomes, "; ") + "."
-	if f.easy == nil {
+	if f.king == nil {
+		text += " Older posts may need a free NZBKing account."
+	} else if f.easy == nil {
 		text += " Older posts may need an EasyNews account."
 	}
 	return nil, &catalog.PublicError{Text: text}
