@@ -1,5 +1,5 @@
 // Package nzbsearch resolves an obfuscated Usenet subject code to an NZB
-// through raw header indexers, which list every post in a group.
+// through header indexes, which list every post in a group.
 package nzbsearch
 
 import (
@@ -12,36 +12,43 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/Nomadcxx/yorkie/internal/artifact"
+	"github.com/Nomadcxx/yorkie/internal/catalog"
+	"github.com/Nomadcxx/yorkie/internal/grab"
 	"github.com/Nomadcxx/yorkie/internal/httpx"
 	"github.com/PuerkitoBio/goquery"
 )
 
 const (
-	NZBKingURL   = "https://www.nzbking.com/"
 	NZBIndexURL  = "https://nzbindex.com/"
 	BinsearchURL = "https://binsearch.info/"
+
+	// searchTimeout bounds one search; an NZB may be far larger, so its
+	// download gets downloadTimeout.
+	searchTimeout   = 15 * time.Second
+	downloadTimeout = 60 * time.Second
 )
 
-// ErrNoMatch means no indexer holds exactly one complete post set for the code.
-var ErrNoMatch = artifact.ErrNotIndexed
-
+// The outcomes an index can report. Their text reaches the user.
 var (
-	kingID  = regexp.MustCompile(`^[0-9a-f]{24}$`)
-	indexID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	errNoMatch      = errors.New("no match")
+	errSeveral      = errors.New("several matches")
+	errUnrecognised = errors.New("page not recognised")
+	errUnusable     = errors.New("unusable NZB")
 )
+
+var indexID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type Finder struct {
-	king, index, binsearch *httpx.Client
+	easy             *EasyNews
+	index, binsearch *httpx.Client
 }
 
-func New(kingURL, indexURL, binsearchURL string) (*Finder, error) {
-	king, err := httpx.New(kingURL, nil)
-	if err != nil {
-		return nil, err
-	}
+// New builds a finder. easy is nil without an EasyNews account.
+func New(indexURL, binsearchURL string, easy *EasyNews) (*Finder, error) {
 	index, err := httpx.New(indexURL, nil)
 	if err != nil {
 		return nil, err
@@ -50,64 +57,77 @@ func New(kingURL, indexURL, binsearchURL string) (*Finder, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Finder{king: king, index: index, binsearch: binsearch}, nil
+	index.SetTimeout(downloadTimeout)
+	binsearch.SetTimeout(downloadTimeout)
+	return &Finder{easy: easy, index: index, binsearch: binsearch}, nil
 }
 
-// Find tries NZBKing, then NZBIndex, then Binsearch, and returns validated
-// NZB bytes.
+// Find tries EasyNews when configured, then NZBIndex, then Binsearch, and
+// returns the first validated NZB. EasyNews goes first because it reaches
+// back furthest. When every index fails, the error says what each answered.
 func (f *Finder) Find(ctx context.Context, code string) ([]byte, error) {
-	if len(code) < 6 || len(code) > 128 || strings.ContainsFunc(code, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
-		return nil, errors.New("invalid NZB search code")
+	code = strings.TrimSpace(code)
+	if len(code) < 6 || len(code) > 128 || strings.ContainsFunc(code, unicode.IsControl) {
+		return nil, &catalog.PublicError{Text: "abook.link returned a search code Yorkie cannot use."}
 	}
-	var failure error
-	for _, find := range []func(context.Context, string) ([]byte, error){f.nzbking, f.nzbindex, f.binsearchNZB} {
-		data, err := find(ctx, code)
+	type index struct {
+		key, name string
+		find      func(context.Context, string) ([]byte, error)
+	}
+	indexes := []index{{"nzbindex", "NZBIndex", f.nzbindex}, {"binsearch", "Binsearch", f.binsearchNZB}}
+	if f.easy != nil {
+		indexes = append([]index{{"easynews", "EasyNews", f.easy.find}}, indexes...)
+	}
+	var outcomes []string
+	for _, ix := range indexes {
+		grab.Report(ctx, ix.key, "Searching "+ix.name+"…", grab.Running)
+		data, err := ix.find(ctx, code)
 		if err == nil {
+			grab.Report(ctx, ix.key, "Found on "+ix.name, grab.Done)
 			return data, nil
 		}
 		if ctx.Err() != nil {
+			grab.Report(ctx, ix.key, ix.name+": stopped", grab.Failed)
 			return nil, ctx.Err()
 		}
-		if failure == nil || errors.Is(failure, ErrNoMatch) {
-			failure = err
+		state := grab.Failed
+		if errors.Is(err, errNoMatch) || errors.Is(err, errSeveral) {
+			state = grab.Missed
 		}
+		text := ix.name + ": " + outcome(err)
+		grab.Report(ctx, ix.key, text, state)
+		outcomes = append(outcomes, text)
 	}
-	return nil, failure
+	text := "No index has this release. " + strings.Join(outcomes, "; ") + "."
+	if f.easy == nil {
+		text += " Older posts may need an EasyNews account."
+	}
+	return nil, &catalog.PublicError{Text: text}
 }
 
-func (f *Finder) nzbking(ctx context.Context, code string) ([]byte, error) {
-	body, err := read(ctx, f.king, "/search/?"+url.Values{"q": {code}}.Encode(), 2<<20)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
-	if err != nil {
-		return nil, errors.New("NZBKing returned malformed HTML")
-	}
-	var ids []string
-	doc.Find("div.search-result").Each(func(_ int, row *goquery.Selection) {
-		id, _ := row.Find(`input[name="nzb"]`).Attr("value")
-		// The subject is the cell's own text. Its child links add "NZB" and "Details".
-		subject := row.Find(".search-subject").Clone().Children().Remove().End().Text()
-		if kingID.MatchString(id) && containsToken(subject, code) {
-			ids = append(ids, id)
+// outcome is the fixed text for an index's failure.
+func outcome(err error) string {
+	for _, known := range []error{errNoMatch, errSeveral, errUnrecognised, errUnusable} {
+		if errors.Is(err, known) {
+			return known.Error()
 		}
-	})
-	// ponytail: one post set per release. Combining several sets would need
-	// NZBKing's bulk form, which the abook.link releases seen so far never require.
-	if len(ids) != 1 {
-		return nil, ErrNoMatch
 	}
-	return download(ctx, f.king, "/nzb:"+ids[0]+"/")
+	switch {
+	case errors.Is(err, httpx.ErrUnauthorized):
+		return "login refused"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timed out"
+	}
+	return "unavailable"
 }
 
 func (f *Finder) nzbindex(ctx context.Context, code string) ([]byte, error) {
-	body, err := read(ctx, f.index, "/api/search?"+url.Values{"q": {code}}.Encode(), 2<<20)
+	body, err := search(ctx, f.index, "/api/search?"+url.Values{"q": {code}}.Encode())
 	if err != nil {
 		return nil, err
 	}
 	var page struct {
-		Data struct {
+		Data *struct {
 			Content []struct {
 				ID       string `json:"id"`
 				Name     string `json:"name"`
@@ -116,8 +136,8 @@ func (f *Finder) nzbindex(ctx context.Context, code string) ([]byte, error) {
 		} `json:"data"`
 		Error bool `json:"error"`
 	}
-	if json.Unmarshal(body, &page) != nil || page.Error {
-		return nil, errors.New("NZBIndex returned an invalid search response")
+	if json.Unmarshal(body, &page) != nil || page.Error || page.Data == nil {
+		return nil, errUnrecognised
 	}
 	var ids []string
 	for _, result := range page.Data.Content {
@@ -125,20 +145,22 @@ func (f *Finder) nzbindex(ctx context.Context, code string) ([]byte, error) {
 			ids = append(ids, result.ID)
 		}
 	}
-	if len(ids) != 1 {
-		return nil, ErrNoMatch
+	id, err := only(ids)
+	if err != nil {
+		return nil, err
 	}
-	return download(ctx, f.index, "/api/download/"+ids[0]+".nzb")
+	return download(ctx, f.index, "/api/download/"+id+".nzb")
 }
 
 func (f *Finder) binsearchNZB(ctx context.Context, code string) ([]byte, error) {
-	body, err := read(ctx, f.binsearch, "/search?"+url.Values{"q": {code}}.Encode(), 2<<20)
+	body, err := search(ctx, f.binsearch, "/search?"+url.Values{"q": {code}}.Encode())
 	if err != nil {
 		return nil, err
 	}
 	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
-	if err != nil {
-		return nil, errors.New("Binsearch returned malformed HTML")
+	// A search without results still has its table, holding only the headers.
+	if err != nil || doc.Find("table").Length() == 0 {
+		return nil, errUnrecognised
 	}
 	var ids []string
 	doc.Find("tr").Each(func(_ int, row *goquery.Selection) {
@@ -150,10 +172,23 @@ func (f *Finder) binsearchNZB(ctx context.Context, code string) ([]byte, error) 
 			ids = append(ids, id)
 		}
 	})
-	if len(ids) != 1 {
-		return nil, ErrNoMatch
+	id, err := only(ids)
+	if err != nil {
+		return nil, err
 	}
-	return download(ctx, f.binsearch, "/nzb?"+url.Values{ids[0]: {"on"}}.Encode())
+	return download(ctx, f.binsearch, "/nzb?"+url.Values{id: {"on"}}.Encode())
+}
+
+// only returns the single match. Combining several post sets, or guessing
+// between them, could send the wrong book.
+func only(ids []string) (string, error) {
+	switch len(ids) {
+	case 0:
+		return "", errNoMatch
+	case 1:
+		return ids[0], nil
+	}
+	return "", errSeveral
 }
 
 // binsearchCollection reports whether id is a Binsearch collection ID: a
@@ -163,13 +198,19 @@ func binsearchCollection(id string) bool {
 	return err == nil && indexID.Match(raw)
 }
 
+func search(ctx context.Context, client *httpx.Client, reference string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, searchTimeout)
+	defer cancel()
+	return read(ctx, client, reference, 2<<20)
+}
+
 func download(ctx context.Context, client *httpx.Client, reference string) ([]byte, error) {
 	data, err := read(ctx, client, reference, artifact.NZBLimit)
 	if err != nil {
 		return nil, err
 	}
-	if err := artifact.ValidateNZB(data, artifact.NZBLimit); err != nil {
-		return nil, err
+	if artifact.ValidateNZB(data, artifact.NZBLimit) != nil {
+		return nil, errUnusable
 	}
 	return data, nil
 }

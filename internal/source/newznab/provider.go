@@ -25,6 +25,9 @@ const (
 	// audiobooks is the Newznab category for audiobooks.
 	audiobooks = 3030
 	feedLimit  = 4 << 20
+	// An NZB may be far larger than a feed, so only its download gets longer.
+	feedTimeout     = 15 * time.Second
+	downloadTimeout = 60 * time.Second
 )
 
 var (
@@ -49,6 +52,7 @@ func New(name, endpoint, apiKey string, categories []int) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
+	client.SetTimeout(downloadTimeout)
 	if len(categories) == 0 {
 		categories = []int{audiobooks}
 	}
@@ -283,6 +287,11 @@ func (p *Provider) Artifact(ctx context.Context, entry catalog.Entry) (artifact.
 }
 
 func (p *Provider) get(ctx context.Context, query url.Values, limit int64) ([]byte, error) {
+	if limit == feedLimit {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, feedTimeout)
+		defer cancel()
+	}
 	query.Set("apikey", p.key)
 	req, err := p.http.Request(ctx, http.MethodGet, "api?"+query.Encode(), nil)
 	if err != nil {

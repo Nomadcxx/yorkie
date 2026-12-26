@@ -108,9 +108,6 @@ func (d *Dispatcher) Submit(ctx context.Context, id catalog.Identity) (Receipt, 
 		if errors.Is(err, artifact.ErrResolutionUncertain) {
 			return Receipt{}, ErrPending
 		}
-		if errors.Is(err, artifact.ErrNotIndexed) {
-			return Receipt{}, d.release(ctx, id, artifact.ErrNotIndexed)
-		}
 		if err != nil {
 			return Receipt{}, d.release(ctx, id, errors.New(catalog.SourceFailure(err)))
 		}

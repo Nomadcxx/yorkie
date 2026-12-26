@@ -95,6 +95,25 @@ func ValidateNZB(data []byte, maxBytes int64) error {
 	}
 }
 
+// NZBSubjects lists the file subjects of a validated NZB.
+func NZBSubjects(data []byte) []string {
+	var doc struct {
+		Files []struct {
+			Subject string `xml:"subject,attr"`
+		} `xml:"file"`
+	}
+	decoder := xml.NewDecoder(bytes.NewReader(data))
+	decoder.CharsetReader = latin1
+	if decoder.Decode(&doc) != nil {
+		return nil
+	}
+	subjects := make([]string, len(doc.Files))
+	for i, file := range doc.Files {
+		subjects[i] = file.Subject
+	}
+	return subjects
+}
+
 // latin1 decodes the ISO-8859-1 declarations some indexers emit. Each byte
 // is the Unicode code point of the same value.
 func latin1(label string, input io.Reader) (io.Reader, error) {

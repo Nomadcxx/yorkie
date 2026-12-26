@@ -9,7 +9,7 @@ make verify   # tests (-p 2), build, vet
 make race     # race detector, one package at a time
 ```
 
-`internal/integration/pipeline_test.go` drives both slices through `cli.Run` against one fake network. The fakes are AudioBookBay with member login, abook.link (developer API), NZBKing, qBittorrent v5, SABnzbd and Audiobookshelf. For each slice it checks that:
+`internal/integration/pipeline_test.go` drives both slices through `cli.Run` against one fake network. The fakes are AudioBookBay with member login, abook.link (developer API), NZBIndex, qBittorrent v5, SABnzbd and Audiobookshelf. For each slice it checks that:
 
 1. `latest` returns the entry and `details` gives a description and cover, marking the entry seen.
 2. Discovery and details never thank the topic. The confirmed download thanks it exactly once (abook.link).

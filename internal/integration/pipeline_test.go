@@ -40,7 +40,7 @@ const (
 	searchCode = "Xq7Lm2Pz9Rt4Vw8Ka"
 	archivePW  = "example.archive.password"
 	nzoID      = "SABnzbd_nzo_pipeline"
-	kingID     = "60f60fc22df7583b0e42e96f"
+	indexID    = "5bf10b76-83b1-3621-969d-418c0c4c5ffb"
 	nzbXML     = `<?xml version="1.0" encoding="iso-8859-1" ?><!DOCTYPE nzb PUBLIC "-//newzBin//DTD NZB 1.0//EN" "http://www.newzbin.com/DTD/nzb/nzb-1.0.dtd"><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="p" date="1" subject="[1/2] &quot;` + searchCode + `.par2&quot; (1/1)"><groups><group>alt.binaries.mp3.abooks</group></groups><segments><segment bytes="42" number="1">a@b</segment></segments></file></nzb>`
 )
 
@@ -58,7 +58,7 @@ func fixture(t *testing.T, pkg, name, base string) string {
 }
 
 // world is one fake network: AudioBookBay at the root, the abook.link
-// developer API under /api/abook/v1/, NZBKing search at /search/,
+// developer API under /api/abook/v1/, NZBIndex search at /api/search,
 // qBittorrent, SABnzbd and Audiobookshelf.
 type world struct {
 	t      *testing.T
@@ -113,13 +113,13 @@ func (w *world) serve(rw http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(p, "/api/abook/v1/"):
 		w.abookAPI(rw, r, strings.TrimPrefix(p, "/api/abook/v1/"))
 
-	// NZBKing; NZBIndex is the unused fallback
-	case p == "/search/":
+	// NZBIndex
+	case p == "/api/search":
 		if r.URL.Query().Get("q") != searchCode {
-			t.Errorf("NZBKing query %q", r.URL.Query().Get("q"))
+			t.Errorf("NZBIndex query %q", r.URL.Query().Get("q"))
 		}
-		fmt.Fprintf(rw, `<html><form id=nzblist><div class='search-result'><div class='search-select'><input type="checkbox" name="nzb" value=%q></div><div class='search-subject'>[1/2] &quot;%s.par2&quot;<br><a href="/nzb:%s/">NZB</a></div></div></form></html>`, kingID, searchCode, kingID)
-	case p == "/nzb:"+kingID+"/":
+		fmt.Fprintf(rw, `{"data":{"content":[{"id":%q,"name":"[1/2] \"%s.par2\"","complete":true}]},"error":false}`, indexID, searchCode)
+	case p == "/api/download/"+indexID+".nzb":
 		rw.Header().Set("Content-Type", "application/x-nzb")
 		fmt.Fprint(rw, nzbXML)
 
@@ -289,7 +289,7 @@ func (w *world) services(t *testing.T) cli.Services {
 		t.Fatal(err)
 	}
 	bay.Pace(0)
-	finder, err := nzbsearch.New(base+"/king/", base+"/", base+"/binsearch/")
+	finder, err := nzbsearch.New(base+"/", base+"/binsearch/", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
