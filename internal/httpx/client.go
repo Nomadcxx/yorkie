@@ -9,9 +9,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -24,7 +26,30 @@ var (
 	ErrRateLimited      = errors.New("service rate limited the request")
 	ErrTemporary        = errors.New("service temporarily unavailable")
 	ErrTransport        = errors.New("HTTP request failed")
+	// ErrNotSent marks a request that failed before any connection was made,
+	// so the service cannot have acted on it.
+	ErrNotSent = errors.New("could not connect to the service")
+	// ErrRefused is a 4xx reply without an error of its own.
+	ErrRefused = errors.New("unexpected HTTP status")
 )
+
+// notSent keeps the cause's text and identity while also matching ErrNotSent.
+type notSent struct{ cause error }
+
+func (e notSent) Error() string        { return e.cause.Error() }
+func (e notSent) Unwrap() error        { return e.cause }
+func (e notSent) Is(target error) bool { return target == ErrNotSent }
+
+// Definite reports whether a failed mutation certainly had no effect: the
+// request never left, or the service answered it with a 4xx.
+func Definite(err error) bool {
+	for _, known := range []error{ErrNotSent, ErrUnauthorized, ErrBlocked, ErrNotFound, ErrRateLimited, ErrRefused} {
+		if errors.Is(err, known) {
+			return true
+		}
+	}
+	return false
+}
 
 // Response is a bounded non-redirect HTTP reply returned to callers that
 // inspect API status codes, headers and error bodies directly.
@@ -69,6 +94,10 @@ func New(endpoint string, transportFrom *http.Client) (*Client, error) {
 	}
 	return client, nil
 }
+
+// SetTimeout replaces the default 15-second limit on a whole request, body
+// included. Call it before the client is shared.
+func (c *Client) SetTimeout(d time.Duration) { c.http.Timeout = d }
 
 // Pace spaces request starts at least gap apart, for services that ban an
 // address sending pages back to back.
@@ -167,8 +196,12 @@ func (c *Client) exchange(req *http.Request, maxBytes int64, follow, rawStatus b
 		return Response{}, errors.New("invalid HTTP byte limit")
 	}
 	if err := c.wait(req.Context()); err != nil {
-		return Response{}, err
+		return Response{}, notSent{err}
 	}
+	var connected atomic.Bool
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	}))
 	client := c.http
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		if !follow || len(via) > 6 || !c.sameOrigin(next.URL) {
@@ -178,7 +211,10 @@ func (c *Client) exchange(req *http.Request, maxBytes int64, follow, rawStatus b
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return Response{}, safeError(err)
+		if err = safeError(err); !connected.Load() {
+			err = notSent{err}
+		}
+		return Response{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
@@ -228,6 +264,8 @@ func statusError(code int) error {
 		return ErrRateLimited
 	case code >= 500 && code < 600:
 		return fmt.Errorf("%w (HTTP %d)", ErrTemporary, code)
+	case code >= 400 && code < 500:
+		return fmt.Errorf("%w %d", ErrRefused, code)
 	default:
 		return fmt.Errorf("unexpected HTTP status %d", code)
 	}
