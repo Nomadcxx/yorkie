@@ -33,7 +33,7 @@ const (
 
 // artWidth is the header block width plus a cell of margin on each side,
 // the point below which internal/ansi falls back to the wordmark.
-const artWidth = 61
+const artWidth = 55
 
 // tickRate drives the header reveal and the running-task spinner.
 const tickRate = 50 * time.Millisecond

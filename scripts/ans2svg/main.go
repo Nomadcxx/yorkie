@@ -1,10 +1,10 @@
-// ans2svg renders ANSI art (yorkie1.ans) as an SVG for the README header.
+// ans2svg renders ANSI art (yorkon.ans) as an SVG for the README header.
 //
-// Usage: go run ./scripts/ans2svg yorkie1.ans > docs/yorkie.svg
+// Usage: go run ./scripts/ans2svg yorkon.ans > docs/yorkie.svg
 //
-// Every glyph becomes a plain white shape with a black border, never text,
-// drawn on a transparent canvas, so the result looks the same everywhere and
-// keeps its edges on light and dark backgrounds. Cells are 8×16 units;
+// Every glyph becomes a shape in the art's own colours, never text, over a thin
+// black border on a transparent canvas, so the result looks the same everywhere
+// and keeps its edges on light and dark backgrounds. Cells are 8×16 units;
 // horizontal runs of the same shape merge into one rect to keep the file small.
 package main
 
@@ -21,28 +21,47 @@ const (
 	cellHeight = 16
 )
 
-// cell is one character of the art. Colours are not kept: the header is
-// white on transparent, so the parser consumes the SGR sequences that set
-// them and discards their parameters.
+// cell is one character of the art with the colours it is drawn in. An empty
+// bg is transparent.
 type cell struct {
-	r rune
+	r      rune
+	fg, bg string
 }
 
+// colours are the standard VGA text colours by SGR foreground code; a
+// background code is ten higher.
+var colours = map[int]string{
+	30: "#000000", 31: "#aa0000", 32: "#00aa00", 33: "#aa5500", 34: "#0000aa", 35: "#aa00aa", 36: "#00aaaa", 37: "#aaaaaa",
+	90: "#555555", 91: "#ff5555", 92: "#55ff55", 93: "#ffff55", 94: "#5555ff", 95: "#ff55ff", 96: "#55ffff", 97: "#ffffff",
+}
+
+const defaultColour = "#aaaaaa"
+
 // parse turns the escape sequences in ans into a grid, one row per line.
-// Only the SGR (colour) sequences used by the art are skipped; every other
-// byte is part of a glyph.
 func parse(ans string) [][]cell {
 	rows := strings.Split(strings.TrimSuffix(ans, "\n"), "\n")
 	grid := make([][]cell, 0, len(rows))
+	fg, bg := defaultColour, ""
 	for _, row := range rows {
 		cells := make([]cell, 0, len(row))
 		for i := 0; i < len(row); {
 			if row[i] == 0x1b {
-				i += skipSGR(row[i:])
+				n, params := sgr(row[i:])
+				i += n
+				for _, param := range params {
+					switch code, _ := strconv.Atoi(param); {
+					case code == 0:
+						fg, bg = defaultColour, ""
+					case colours[code] != "":
+						fg = colours[code]
+					case colours[code-10] != "":
+						bg = colours[code-10]
+					}
+				}
 				continue
 			}
 			r, width := utf8.DecodeRuneInString(row[i:])
-			cells = append(cells, cell{r: r})
+			cells = append(cells, cell{r: r, fg: fg, bg: bg})
 			i += width
 		}
 		grid = append(grid, cells)
@@ -50,88 +69,98 @@ func parse(ans string) [][]cell {
 	return grid
 }
 
-// skipSGR returns the length of the escape sequence at the start of s. The
-// colours it selects are ignored, but the bytes must not be mistaken for
-// glyphs.
-func skipSGR(s string) int {
+// sgr returns the length of the escape sequence at the start of s and its
+// parameters.
+func sgr(s string) (int, []string) {
 	end := strings.IndexByte(s, 'm')
 	if !strings.HasPrefix(s, "\x1b[") || end < 0 {
-		return 1
+		return 1, nil
 	}
-	return end + 1
+	return end + 1, strings.Split(s[2:end], ";")
 }
 
-// shape returns the vertical slice of a cell that a glyph paints and its fill
-// opacity, or ok == false for glyphs that draw nothing (spaces). ░▒▓ shade the
-// full cell at 0.25, 0.5 and 0.75; █ fills it, ▀ and ▄ fill half of it and ─
-// draws a two-unit bar through its middle.
-func shape(r rune) (yOff, height int, opacity float64, ok bool) {
-	switch r {
-	case '█':
-		return 0, cellHeight, 1, true
-	case '▀':
-		return 0, cellHeight / 2, 1, true
-	case '▄':
-		return cellHeight / 2, cellHeight / 2, 1, true
-	case '░':
-		return 0, cellHeight, 0.25, true
-	case '▒':
-		return 0, cellHeight, 0.5, true
-	case '▓':
-		return 0, cellHeight, 0.75, true
-	case '─':
-		return cellHeight/2 - 1, 2, 1, true
-	default:
-		return 0, 0, 0, false
-	}
-}
-
-// outline is how far the black border reaches past each glyph, in units.
-const outline = 1
-
-// run is a horizontal stretch of cells that paint the same shape.
-type run struct {
+// rect is a coloured area. Its opacity is under 1 for the shade glyphs, which
+// let the background through.
+type rect struct {
 	x, y, width, height int
+	fill                string
 	opacity             float64
 }
 
-// runs merges each row's neighbouring cells of the same shape into one run.
-func runs(grid [][]cell) []run {
-	var out []run
+// shape returns the part of a cell a glyph paints and its opacity; a glyph
+// that paints nothing has no width.
+func shape(r rune) rect {
+	switch r {
+	case '█':
+		return rect{width: cellWidth, height: cellHeight, opacity: 1}
+	case '▀':
+		return rect{width: cellWidth, height: cellHeight / 2, opacity: 1}
+	case '▄':
+		return rect{y: cellHeight / 2, width: cellWidth, height: cellHeight / 2, opacity: 1}
+	case '▌':
+		return rect{width: cellWidth / 2, height: cellHeight, opacity: 1}
+	case '▐':
+		return rect{x: cellWidth / 2, width: cellWidth / 2, height: cellHeight, opacity: 1}
+	case '░':
+		return rect{width: cellWidth, height: cellHeight, opacity: 0.25}
+	case '▒':
+		return rect{width: cellWidth, height: cellHeight, opacity: 0.5}
+	case '▓':
+		return rect{width: cellWidth, height: cellHeight, opacity: 0.75}
+	case '─':
+		return rect{y: cellHeight/2 - 1, width: cellWidth, height: 2, opacity: 1}
+	}
+	return rect{}
+}
+
+// outline is how far the black border reaches past each shape, in units.
+const outline = 1
+
+// rects lists what the grid paints, each cell's background before its glyph.
+// A rect that continues the one to its left joins it.
+func rects(grid [][]cell) []rect {
+	var out []rect
 	for y, row := range grid {
-		for x := 0; x < len(row); {
-			yOff, height, opacity, ok := shape(row[x].r)
-			end := x + 1
-			if ok {
-				for end < len(row) {
-					nOff, nHeight, nOpacity, nOk := shape(row[end].r)
-					if !nOk || nOff != yOff || nHeight != height || nOpacity != opacity {
-						break
-					}
-					end++
+		var backs, glyphs []rect
+		add := func(to *[]rect, r rect) {
+			if n := len(*to); n > 0 {
+				last := &(*to)[n-1]
+				if last.x+last.width == r.x && last.y == r.y && last.height == r.height &&
+					last.fill == r.fill && last.opacity == r.opacity {
+					last.width += r.width
+					return
 				}
-				out = append(out, run{x * cellWidth, y*cellHeight + yOff, (end - x) * cellWidth, height, opacity})
 			}
-			x = end
+			*to = append(*to, r)
 		}
+		for x, c := range row {
+			if c.bg != "" {
+				add(&backs, rect{x * cellWidth, y * cellHeight, cellWidth, cellHeight, c.bg, 1})
+			}
+			if g := shape(c.r); g.width > 0 {
+				g.x, g.y, g.fill = g.x+x*cellWidth, g.y+y*cellHeight, c.fg
+				add(&glyphs, g)
+			}
+		}
+		out = append(append(out, backs...), glyphs...)
 	}
 	return out
 }
 
-// render draws the grid as white shapes with a black border on a transparent
-// canvas. Whatever foreground or background an SGR sequence selected, glyphs
-// are #ffffff and nothing is drawn for a cell's background. The border is
-// every shape grown by outline units and drawn first in black, so the white
-// covers the seams between neighbouring shapes and only the outer edge shows.
+// render draws the grid on a transparent canvas. The border is every shape
+// grown by outline units and drawn first in black, so the colours cover the
+// seams between neighbouring shapes and only the outer edge shows.
 func render(grid [][]cell) string {
-	rows := len(grid)
 	cols := 0
 	for _, row := range grid {
-		if len(row) > cols {
-			cols = len(row)
+		// Trailing blanks would push the art off centre.
+		for x, c := range row {
+			if c.r != ' ' || c.bg != "" {
+				cols = max(cols, x+1)
+			}
 		}
 	}
-	shapes := runs(grid)
+	shapes := rects(grid)
 
 	var b strings.Builder
 	// crispEdges disables anti-aliasing on the abutting rects, which otherwise
@@ -139,15 +168,15 @@ func render(grid [][]cell) string {
 	// declares no width/height and no background of its own: it scales to its
 	// container and stays transparent. The viewBox leaves room for the border.
 	fmt.Fprintf(&b, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"%d %d %d %d\" shape-rendering=\"crispEdges\">\n",
-		-outline, -outline, cols*cellWidth+2*outline, rows*cellHeight+2*outline)
+		-outline, -outline, cols*cellWidth+2*outline, len(grid)*cellHeight+2*outline)
 	b.WriteString("<g fill=\"#000000\">\n")
 	for _, r := range shapes {
 		fmt.Fprintf(&b, "\t<rect x=\"%d\" y=\"%d\" width=\"%d\" height=\"%d\"/>\n",
 			r.x-outline, r.y-outline, r.width+2*outline, r.height+2*outline)
 	}
-	b.WriteString("</g>\n<g fill=\"#ffffff\">\n")
+	b.WriteString("</g>\n<g>\n")
 	for _, r := range shapes {
-		fmt.Fprintf(&b, "\t<rect x=\"%d\" y=\"%d\" width=\"%d\" height=\"%d\"", r.x, r.y, r.width, r.height)
+		fmt.Fprintf(&b, "\t<rect x=\"%d\" y=\"%d\" width=\"%d\" height=\"%d\" fill=\"%s\"", r.x, r.y, r.width, r.height, r.fill)
 		if r.opacity < 1 {
 			fmt.Fprintf(&b, " fill-opacity=\"%s\"", strconv.FormatFloat(r.opacity, 'g', -1, 64))
 		}
